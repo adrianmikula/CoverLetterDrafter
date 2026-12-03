@@ -48,6 +48,7 @@ const {
   buildMessages,
   parseGapsJson,
   openRouterError,
+  extractMessageText,
   openRouterChat,
   handleGenerate,
   handleAnalyzeGaps,
@@ -77,8 +78,9 @@ function jsonResponse(status, body, headers = {}) {
   };
 }
 
-function chatResponse(content) {
+function chatResponse(content, model) {
   return jsonResponse(200, {
+    model: model === undefined ? null : model,
     choices: [{ message: { content } }],
   });
 }
@@ -325,7 +327,7 @@ test('openRouterChat returns content on success and sends auth headers', async (
     return chatResponse('Hello letter');
   });
   const result = await openRouterChat(TEST_PROFILE, [{ role: 'user', content: 'hi' }], 0.7);
-  assert.deepEqual(result, { ok: true, content: 'Hello letter' });
+  assert.deepEqual(result, { ok: true, content: 'Hello letter', model: null });
   assert.equal(captured.url, 'https://openrouter.ai/api/v1/chat/completions');
   assert.equal(captured.opts.headers.Authorization, 'Bearer test-key');
   const body = JSON.parse(captured.opts.body);
@@ -376,6 +378,58 @@ test('openRouterChat uses DEFAULT_MODEL when profile.model missing', async () =>
   assert.equal(captured.model, DEFAULT_MODEL);
 });
 
+test('openRouterChat extracts text from array-of-parts content', async () => {
+  setFetch(async () =>
+    chatResponse([
+      { type: 'text', text: 'Dear ' },
+      'Hiring Manager',
+      { type: 'output_text', text: ', here is my letter.' },
+    ])
+  );
+  const result = await openRouterChat(TEST_PROFILE, [], 0.7);
+  assert.equal(result.ok, true);
+  assert.equal(result.content, 'Dear Hiring Manager, here is my letter.');
+});
+
+test('openRouterChat returns resolved model id from response', async () => {
+  setFetch(async () => chatResponse('letter', 'openai/gpt-4o-mini'));
+  const result = await openRouterChat(TEST_PROFILE, [], 0.7);
+  assert.deepEqual(result, { ok: true, content: 'letter', model: 'openai/gpt-4o-mini' });
+});
+
+test('openRouterChat returns model null when response has no model field', async () => {
+  setFetch(async () => jsonResponse(200, { choices: [{ message: { content: 'x' } }] }));
+  const result = await openRouterChat(TEST_PROFILE, [], 0.7);
+  assert.equal(result.model, null);
+});
+
+// ---- extractMessageText ----
+
+test('extractMessageText returns string content as-is', () => {
+  assert.equal(extractMessageText({ content: 'hello' }), 'hello');
+});
+
+test('extractMessageText joins array-of-parts content', () => {
+  assert.equal(
+    extractMessageText({
+      content: [
+        { type: 'text', text: 'part one ' },
+        'raw string',
+        { type: 'output_text', text: 'part three' },
+        { type: 'image', url: 'x' },
+      ],
+    }),
+    'part one raw stringpart three'
+  );
+});
+
+test('extractMessageText returns empty string for missing/non-string content', () => {
+  assert.equal(extractMessageText(null), '');
+  assert.equal(extractMessageText({}), '');
+  assert.equal(extractMessageText({ content: null }), '');
+  assert.equal(extractMessageText({ content: 42 }), '');
+});
+
 // ---- handleGenerate ----
 
 test('handleGenerate returns error when no API key configured (no fetch call)', async () => {
@@ -412,6 +466,21 @@ test('handleGenerate returns error on empty model content', async () => {
   const result = await handleGenerate({ job: URL_JOB });
   assert.equal(result.ok, false);
   assert.match(result.error, /empty response/);
+});
+
+test('handleGenerate empty-content error names the resolved model', async () => {
+  setFetch(async () => chatResponse('', 'openrouter/free -> some/reasoner'));
+  const result = await handleGenerate({ job: URL_JOB });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /"openrouter\/free -> some\/reasoner" returned an empty response/);
+  assert.match(result.error, /pick a specific model in settings instead of openrouter\/free/);
+});
+
+test('handleGenerate empty-content error falls back to profile model', async () => {
+  setFetch(async () => jsonResponse(200, { choices: [{ message: { content: '' } }] }));
+  const result = await handleGenerate({ job: URL_JOB });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /"openrouter\/free" returned an empty response/);
 });
 
 // ---- handleAnalyzeGaps ----

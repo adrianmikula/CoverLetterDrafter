@@ -96,14 +96,18 @@ async function handleGenerate({ job, style, feedback, currentLetter }) {
 
   const letter = (result.content || '').trim();
   if (!letter) {
-    return { ok: false, error: 'Model returned an empty response. Try a different model.' };
+    const model = result.model || profile.model || DEFAULT_MODEL;
+    return {
+      ok: false,
+      error: `"${model}" returned an empty response. Try again, or pick a specific model in settings instead of openrouter/free.`,
+    };
   }
 
   return { ok: true, letter };
 }
 
 // Shared OpenRouter chat call: fetch + timeout + error normalization.
-// Returns { ok:true, content } or { ok:false, error, code, retryAfter }.
+// Returns { ok:true, content, model } or { ok:false, error, code, retryAfter }.
 async function openRouterChat(profile, messages, temperature) {
   const body = {
     model: profile.model || DEFAULT_MODEL,
@@ -147,11 +151,28 @@ async function openRouterChat(profile, messages, temperature) {
     return { ok: false, ...openRouterError(res, data.error) };
   }
 
-  const content = data.choices && data.choices[0] && data.choices[0].message
-    ? data.choices[0].message.content
-    : '';
+  const message = data.choices && data.choices[0] ? data.choices[0].message : null;
+  const content = extractMessageText(message);
+  const model = data.model || null;
 
-  return { ok: true, content };
+  return { ok: true, content, model };
+}
+
+// OpenRouter message content can be a string or an array of parts
+// ({type:'text',text}, {type:'output_text',text}, or raw strings).
+function extractMessageText(message) {
+  const content = message ? message.content : null;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part.text === 'string') return part.text;
+        return '';
+      })
+      .join('');
+  }
+  return '';
 }
 
 // Second LLM pass: find job requirements the candidate can't evidence well.
@@ -349,6 +370,7 @@ if (typeof module !== 'undefined' && module.exports) {
     buildMessages,
     parseGapsJson,
     openRouterError,
+    extractMessageText,
     openRouterChat,
     handleGenerate,
     handleAnalyzeGaps,
