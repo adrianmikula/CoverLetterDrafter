@@ -23,6 +23,7 @@ const els = {
   spinner: $('spinner'),
   feedbackWrap: $('feedback-wrap'),
   feedback: $('feedback'),
+  style: $('style'),
   clearBtn: $('clear-btn'),
   generateBtn: $('generate-btn'),
   copyBtn: $('copy-btn'),
@@ -110,6 +111,7 @@ function showSetup(profile = {}) {
 function showDraft(profile) {
   els.setupView.classList.add('hidden');
   els.draftView.classList.remove('hidden');
+  els.style.value = profile.style || '';
   resetDraftState();
   refreshQuota();
 }
@@ -283,6 +285,15 @@ els.downloadBtn.addEventListener('click', () => {
 
 els.clearBtn.addEventListener('click', resetDraftState);
 
+// Persist tone/style preference whenever it changes.
+els.style.addEventListener('change', async () => {
+  const { profile } = await chrome.storage.local.get('profile');
+  if (profile) {
+    profile.style = els.style.value.trim();
+    await chrome.storage.local.set({ profile });
+  }
+});
+
 async function generate() {
   clearError();
   els.generateBtn.disabled = true;
@@ -324,6 +335,7 @@ async function generate() {
       chrome.runtime.sendMessage({
         type: 'generateCoverLetter',
         job: lastJob,
+        style: els.style.value.trim() || undefined,
         feedback: els.feedback.value.trim() || undefined,
         currentLetter: currentLetter || undefined,
       }),

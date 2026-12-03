@@ -78,13 +78,13 @@ async function handleGetJobText(tabId) {
   return { ok: true, job: data };
 }
 
-async function handleGenerate({ job, feedback, currentLetter }) {
+async function handleGenerate({ job, style, feedback, currentLetter }) {
   const { profile } = await chrome.storage.local.get('profile');
   if (!profile || !profile.apiKey) {
     return { ok: false, error: 'No API key configured. Click the gear icon to set up your profile.' };
   }
 
-  const messages = buildMessages(profile, job, feedback, currentLetter);
+  const messages = buildMessages(profile, job, style, feedback, currentLetter);
 
   const body = {
     model: profile.model || DEFAULT_MODEL,
@@ -200,7 +200,7 @@ async function handleGetQuota() {
   return { ok: true, quota };
 }
 
-function buildMessages(profile, job, feedback, currentLetter) {
+function buildMessages(profile, job, style, feedback, currentLetter) {
   const ctx = [];
   if (profile.cv && profile.cv.text) {
     ctx.push(`## CV / Resume (${profile.cv.name || 'uploaded file'})\n${profile.cv.text}`);
@@ -229,6 +229,7 @@ function buildMessages(profile, job, feedback, currentLetter) {
     `If past cover letters are provided, use them only as style and structure references — never copy their wording or reuse their content. ` +
     `Do not include a date, a subject line, or placeholders like [Your Name]. ` +
     `Output ONLY the cover letter text — no preamble, no commentary, no markdown headers.`,
+    style ? `## Style preferences\n${style}` : null,
     `## Candidate context\n${ctx.join('\n\n') || '(no context provided)'}`,
     job.source === 'pasted'
       ? `## Job description (pasted by user)\nTitle: ${job.title}\n\n${job.text}`
@@ -250,6 +251,6 @@ function buildMessages(profile, job, feedback, currentLetter) {
       role: 'system',
       content: 'You are an expert career coach and ghostwriter. You write concise, compelling, truthful cover letters.',
     },
-    { role: 'user', content: userContent.join('\n\n') },
+    { role: 'user', content: userContent.filter(Boolean).join('\n\n') },
   ];
 }
