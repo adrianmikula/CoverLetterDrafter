@@ -90,6 +90,7 @@ async function handleGenerate({ job, style, feedback, currentLetter }) {
     return { ok: false, error: 'No API key configured. Click the gear icon to set up your profile.' };
   }
 
+  const messages = buildMessages(profile, job, style, feedback, currentLetter);
   const result = await openRouterChat(profile, messages, 0.7);
   if (!result.ok) return result;
 
