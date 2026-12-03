@@ -340,3 +340,17 @@ function buildMessages(profile, job, style, feedback, currentLetter) {
     { role: 'user', content: userContent.filter(Boolean).join('\n\n') },
   ];
 }
+
+// Exported for Node-based unit tests; undefined in the extension context.
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    DEFAULT_MODEL,
+    buildContextSections,
+    buildMessages,
+    parseGapsJson,
+    openRouterError,
+    openRouterChat,
+    handleGenerate,
+    handleAnalyzeGaps,
+  };
+}
