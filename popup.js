@@ -35,6 +35,7 @@ let docsList = [];        // [{ name, text }] — experience/projects/examples
 let lettersList = [];     // [{ name, text }] — past cover letters (style examples)
 let currentLetter = '';
 let lastJob = null;
+let currentStyle = '';   // tone/style preference (lives in setup view)
 let pdfjsLib = null;
 
 async function getPdfjs() {
@@ -100,6 +101,7 @@ function showSetup(profile = {}) {
   els.apiKey.value = profile.apiKey || '';
   els.model.value = profile.model || '';
   els.personalization.value = profile.personalization || profile.extras || '';
+  els.style.value = profile.style || '';
   cvData = profile.cv || null;
   docsList = Array.isArray(profile.docs) ? profile.docs : [];
   lettersList = Array.isArray(profile.letters) ? profile.letters : [];
@@ -111,7 +113,7 @@ function showSetup(profile = {}) {
 function showDraft(profile) {
   els.setupView.classList.add('hidden');
   els.draftView.classList.remove('hidden');
-  els.style.value = profile.style || '';
+  currentStyle = profile.style || '';
   resetDraftState();
   refreshQuota();
 }
@@ -247,6 +249,7 @@ els.saveBtn.addEventListener('click', async () => {
     docs: docsList,
     letters: lettersList,
     personalization: els.personalization.value.trim(),
+    style: els.style.value.trim(),
   };
 
   await chrome.storage.local.set({ profile });
@@ -287,9 +290,10 @@ els.clearBtn.addEventListener('click', resetDraftState);
 
 // Persist tone/style preference whenever it changes.
 els.style.addEventListener('change', async () => {
+  currentStyle = els.style.value.trim();
   const { profile } = await chrome.storage.local.get('profile');
   if (profile) {
-    profile.style = els.style.value.trim();
+    profile.style = currentStyle;
     await chrome.storage.local.set({ profile });
   }
 });
@@ -335,7 +339,7 @@ async function generate() {
       chrome.runtime.sendMessage({
         type: 'generateCoverLetter',
         job: lastJob,
-        style: els.style.value.trim() || undefined,
+        style: currentStyle || undefined,
         feedback: els.feedback.value.trim() || undefined,
         currentLetter: currentLetter || undefined,
       }),
