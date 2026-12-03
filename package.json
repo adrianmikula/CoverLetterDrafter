@@ -1,0 +1,15 @@
+{
+  "name": "coverletterdrafter",
+  "version": "1.0.0",
+  "description": "A minimal Chrome extension (Manifest V3, no build step) that drafts tailored cover letters from the job posting on the current page.",
+  "main": "background.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "pdfjs-dist": "^4.10.38"
+  }
+}

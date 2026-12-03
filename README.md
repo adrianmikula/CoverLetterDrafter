@@ -1,0 +1,49 @@
+# Cover Letter Drafter
+
+A minimal Chrome extension (Manifest V3, no build step) that drafts tailored
+cover letters from the job posting on the current page.
+
+## How it works
+
+1. **Setup (first run):** enter an OpenRouter API key, pick a (free) model,
+   upload your CV (PDF/TXT/MD), and paste in your experience, key projects,
+   and other context. Stored in `chrome.storage.local` — never leaves your
+   browser except to OpenRouter.
+2. **Draft:** on any job posting page, click the extension icon and hit
+   "Draft cover letter". A content script extracts the page text, sends it
+   plus your profile to OpenRouter, and shows the letter.
+3. **Refine:** type feedback ("shorter", "more emphasis on X") and hit
+   Regenerate — the previous draft + feedback are sent back for a rewrite.
+   Copy or download the result as `.txt`.
+
+## Install (developer mode)
+
+1. `chrome://extensions` → enable **Developer mode**
+2. **Load unpacked** → select this folder
+3. Click the extension icon, fill in the setup form
+
+## Notes
+
+- **CV parsing is local**: `pdfjs-dist` (legacy ESM build) is bundled in
+  `vendor/` and text is extracted in the popup — the CV never leaves your
+  machine as a file, only the extracted text is sent to OpenRouter.
+  TXT/MD files are read as plain text. Scanned/image-only PDFs won't work
+  (no OCR). To update pdfjs: `npm install pdfjs-dist@<version>` and copy
+  `legacy/build/pdf.min.mjs` + `pdf.worker.min.mjs` into `vendor/`.
+- **Free models** on OpenRouter rotate; the default is
+  `meta-llama/llama-3.3-70b-instruct:free`. Check
+  <https://openrouter.ai/models?q=free> and edit the Model field if needed.
+- Page extraction is heuristic — it prefers `article`/`main`/common job-board
+  containers and strips nav/footer boilerplate. On unusual pages it falls back
+  to the whole page text (truncated at ~20k chars). If extraction misses the
+  posting, the error tells you to try another page; there's no manual paste
+  fallback yet.
+- API key is stored in plain text in `chrome.storage.local` (standard for
+  MV3 extensions). Don't sync this profile to other machines.
+
+## Files
+
+- `manifest.json` — MV3 manifest
+- `popup.html/css/js` — UI (setup form + draft view)
+- `background.js` — service worker: page-text extraction injection, OpenRouter
+  API calls, prompt construction

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div id="app">
+
+    <!-- ============ SETUP VIEW ============ -->
+    <section id="setup-view" class="view">
+      <h1>Cover Letter Drafter</h1>
+      <p class="hint">Set this up once — your info is stored locally in the browser.</p>
+
+      <label for="api-key">OpenRouter API key</label>
+      <input type="password" id="api-key" placeholder="sk-or-...">
+      <p class="hint">Get a free key at openrouter.ai. <a href="https://openrouter.ai/keys" target="_blank">Create one</a></p>
+
+      <label for="model">Model</label>
+      <input type="text" id="model" list="free-models" placeholder="meta-llama/llama-3.3-70b-instruct:free">
+      <datalist id="free-models">
+        <option value="meta-llama/llama-3.3-70b-instruct:free"></option>
+        <option value="deepseek/deepseek-chat-v3-0324:free"></option>
+        <option value="qwen/qwen3-235b-a22b:free"></option>
+        <option value="google/gemma-3-27b-it:free"></option>
+        <option value="z-ai/glm-4.5-air:free"></option>
+        <option value="moonshotai/kimi-k2:free"></option>
+      </datalist>
+      <p class="hint">Free models rotate — check <a href="https://openrouter.ai/models?q=free" target="_blank">openrouter.ai/models</a> for current options.</p>
+
+      <label for="cv-file">CV / resume (PDF, TXT or MD)</label>
+      <input type="file" id="cv-file" accept=".pdf,.txt,.md,.markdown">
+      <p class="hint" id="cv-status">No file selected.</p>
+
+      <label for="about">About me — experience, skills, industries</label>
+      <textarea id="about" rows="5" placeholder="e.g. 8 years as a backend engineer in fintech and healthtech. Strong in distributed systems, Go, PostgreSQL. Led migration of payments platform serving 2M users..."></textarea>
+
+      <label for="projects">Key projects &amp; examples of your work</label>
+      <textarea id="projects" rows="5" placeholder="e.g. Built a real-time fraud detection pipeline that cut false positives 40%. Open-source CLI tool with 3k stars..."></textarea>
+
+      <label for="extras">Anything else (portfolio links, preferences, things to emphasize or avoid)</label>
+      <textarea id="extras" rows="3" placeholder="e.g. Portfolio: github.com/me — emphasize leadership and mentoring. Never mention the 2021 layoff."></textarea>
+
+      <button id="save-profile" class="primary">Save profile</button>
+      <p id="save-status" class="status"></p>
+    </section>
+
+    <!-- ============ DRAFT VIEW ============ -->
+    <section id="draft-view" class="view hidden">
+      <header>
+        <h1>Cover Letter</h1>
+        <button id="edit-profile" class="link" title="Edit profile">⚙</button>
+      </header>
+
+      <p class="hint" id="page-info">Reading page…</p>
+
+      <div id="draft-output" class="output hidden"></div>
+      <p id="draft-error" class="error hidden"></p>
+
+      <label for="feedback">Feedback (optional — e.g. "shorter", "more emphasis on leadership")</label>
+      <textarea id="feedback" rows="2" placeholder="Type feedback to revise the letter…"></textarea>
+
+      <div class="actions">
+        <button id="generate-btn" class="primary">Draft cover letter</button>
+        <button id="copy-btn" class="hidden">Copy</button>
+        <button id="download-btn" class="hidden">Download .txt</button>
+      </div>
+    </section>
+
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,153 @@
+const DEFAULT_MODEL = 'meta-llama/llama-3.3-70b-instruct:free';
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === 'getJobText') {
+    handleGetJobText(msg.tabId).then(sendResponse).catch((err) => {
+      sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
+    });
+    return true;
+  }
+  if (msg.type === 'generateCoverLetter') {
+    handleGenerate(msg).then(sendResponse).catch((err) => {
+      sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
+    });
+    return true;
+  }
+});
+
+// Injected into the page — must be fully self-contained.
+function pageExtractionFunc() {
+  const BLOCKED = new Set([
+    'SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'CANVAS', 'IFRAME',
+    'NAV', 'HEADER', 'FOOTER', 'ASIDE', 'FORM', 'BUTTON',
+  ]);
+
+  const clone = document.body.cloneNode(true);
+  clone.querySelectorAll('*').forEach((el) => {
+    if (BLOCKED.has(el.tagName) || el.closest('nav, header, footer, aside, form')) {
+      el.remove();
+    }
+  });
+  clone.querySelectorAll('[aria-hidden="true"], [hidden]').forEach((el) => el.remove());
+
+  const candidates = [
+    'article', 'main', '[role="main"]',
+    '.job-description', '#job-description',
+    '.description', '.content',
+  ];
+  let best = '';
+  for (const sel of candidates) {
+    const el = clone.querySelector(sel);
+    if (el) {
+      const text = el.innerText.trim();
+      if (text.length > best.length) best = text;
+    }
+  }
+  if (!best) best = clone.innerText.trim();
+
+  best = best.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+
+  const MAX = 20000;
+  return {
+    title: document.title,
+    url: location.href,
+    text: best.slice(0, MAX),
+    truncated: best.length > MAX,
+  };
+}
+
+async function handleGetJobText(tabId) {
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: pageExtractionFunc,
+  });
+  const data = result && result.result;
+  if (!data || !data.text || data.text.length < 100) {
+    return { ok: false, error: 'Could not find job description text on this page. Try selecting the text manually.' };
+  }
+  return { ok: true, job: data };
+}
+
+async function handleGenerate({ job, feedback, currentLetter }) {
+  const { profile } = await chrome.storage.local.get('profile');
+  if (!profile || !profile.apiKey) {
+    return { ok: false, error: 'No API key configured. Click the gear icon to set up your profile.' };
+  }
+
+  const messages = buildMessages(profile, job, feedback, currentLetter);
+
+  const body = {
+    model: profile.model || DEFAULT_MODEL,
+    messages,
+    temperature: 0.7,
+  };
+
+  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${profile.apiKey}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': 'https://github.com/cover-letter-drafter',
+      'X-Title': 'Cover Letter Drafter',
+    },
+    body: JSON.stringify(body),
+  });
+
+  const data = await res.json().catch(() => ({}));
+
+  if (!res.ok) {
+    const detail = data.error && data.error.message
+      ? data.error.message
+      : `HTTP ${res.status}`;
+    return { ok: false, error: detail };
+  }
+
+  const letter = data.choices && data.choices[0] && data.choices[0].message
+    ? data.choices[0].message.content
+    : '';
+
+  if (!letter.trim()) {
+    return { ok: false, error: 'Model returned an empty response. Try a different model.' };
+  }
+
+  return { ok: true, letter: letter.trim() };
+}
+
+function buildMessages(profile, job, feedback, currentLetter) {
+  const ctx = [];
+  if (profile.cv && profile.cv.text) {
+    ctx.push(`## CV / Resume (${profile.cv.name || 'uploaded file'})\n${profile.cv.text}`);
+  }
+  if (profile.about) ctx.push(`## About the candidate\n${profile.about}`);
+  if (profile.projects) ctx.push(`## Key projects & examples of work\n${profile.projects}`);
+  if (profile.extras) ctx.push(`## Additional context\n${profile.extras}`);
+
+  const userContent = [
+    `Write a cover letter for the following job posting. ` +
+    `Use ONLY facts present in the candidate context — never invent experience, metrics, or credentials. ` +
+    `Tailor the letter to the specific role: mirror its language, address its requirements, and pick the most relevant experience/projects. ` +
+    `Keep it to 3-4 short paragraphs (under ~350 words), professional but warm, first person. ` +
+    `Do not include a date, a subject line, or placeholders like [Your Name]. ` +
+    `Output ONLY the cover letter text — no preamble, no commentary, no markdown headers.`,
+    `## Candidate context\n${ctx.join('\n\n') || '(no context provided)'}`,
+    `## Job posting (from ${job.url})\nTitle: ${job.title}\n\n${job.text}`,
+  ];
+
+  if (currentLetter && feedback) {
+    userContent.push(
+      `## Previous draft\n${currentLetter}\n\n` +
+      `## Revision request\n${feedback}\n\n` +
+      `Rewrite the cover letter incorporating this feedback. Output ONLY the revised letter.`
+    );
+  } else if (feedback) {
+    userContent.push(`## Additional instructions\n${feedback}`);
+  }
+
+  return [
+    {
+      role: 'system',
+      content: 'You are an expert career coach and ghostwriter. You write concise, compelling, truthful cover letters.',
+    },
+    { role: 'user', content: userContent.join('\n\n') },
+  ];
+}
