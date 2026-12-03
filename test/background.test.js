@@ -1,0 +1,456 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+// ---- chrome.* stub (must exist before requiring background.js) ----
+
+const TEST_PROFILE = {
+  apiKey: 'test-key',
+  model: 'openrouter/free',
+  cv: { name: 'cv.txt', text: 'Jane Doe — Senior Engineer, 10 years exp.' },
+  docs: [{ name: 'projects.md', text: 'Built a Kafka pipeline at Acme.' }],
+  letters: [{ name: 'old-letter.txt', text: 'Dear Hiring Manager, ...' }],
+  personalization: 'Prefers concise, warm tone.',
+  style: 'formal',
+};
+
+let storedProfile = TEST_PROFILE;
+
+globalThis.chrome = {
+  runtime: {
+    onMessage: {
+      addListener(fn) {
+        globalThis.__onMessage = fn;
+      },
+    },
+  },
+  sidePanel: {
+    setPanelBehavior: async () => {},
+  },
+  storage: {
+    local: {
+      get: async () => ({ profile: storedProfile }),
+    },
+  },
+  scripting: {
+    executeScript: async () => {
+      throw new Error('unused in these tests');
+    },
+  },
+};
+
+const bg = require('../background.js');
+
+const {
+  DEFAULT_MODEL,
+  buildContextSections,
+  buildMessages,
+  parseGapsJson,
+  openRouterError,
+  openRouterChat,
+  handleGenerate,
+  handleAnalyzeGaps,
+} = bg;
+
+// ---- fetch helpers ----
+
+const REAL_FETCH = globalThis.fetch;
+
+function setFetch(impl) {
+  globalThis.fetch = impl;
+}
+
+test.afterEach(() => {
+  globalThis.fetch = REAL_FETCH;
+  storedProfile = TEST_PROFILE;
+});
+
+function jsonResponse(status, body, headers = {}) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: {
+      get: (name) => (name in headers ? headers[name] : null),
+    },
+    json: async () => body,
+  };
+}
+
+function chatResponse(content) {
+  return jsonResponse(200, {
+    choices: [{ message: { content } }],
+  });
+}
+
+const URL_JOB = {
+  source: 'url',
+  title: 'Backend Engineer',
+  url: 'https://example.com/jobs/123',
+  text: 'We need someone who knows Kafka and Go.',
+};
+
+const PASTED_JOB = {
+  source: 'pasted',
+  title: 'Backend Engineer',
+  text: 'We need someone who knows Kafka and Go.',
+};
+
+// ---- DEFAULT_MODEL ----
+
+test('DEFAULT_MODEL is openrouter/free', () => {
+  assert.equal(DEFAULT_MODEL, 'openrouter/free');
+});
+
+// ---- buildContextSections ----
+
+test('buildContextSections includes all populated sections', () => {
+  const sections = buildContextSections(TEST_PROFILE);
+  const joined = sections.join('\n\n');
+  assert.match(joined, /## CV \/ Resume \(cv\.txt\)/);
+  assert.match(joined, /## Experience, projects & examples of work/);
+  assert.match(joined, /### projects\.md/);
+  assert.match(joined, /## Past cover letters \(writing-style examples\)/);
+  assert.match(joined, /### old-letter\.txt/);
+  assert.match(joined, /## Personalisation notes/);
+});
+
+test('buildContextSections returns empty array for empty profile', () => {
+  assert.deepEqual(buildContextSections({}), []);
+});
+
+test('buildContextSections omits absent sections', () => {
+  const sections = buildContextSections({ cv: { text: 'only cv' } });
+  assert.equal(sections.length, 1);
+  assert.match(sections[0], /## CV \/ Resume/);
+});
+
+// ---- buildMessages ----
+
+test('buildMessages includes all context sections and system+user roles', () => {
+  const messages = buildMessages(TEST_PROFILE, URL_JOB);
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].role, 'system');
+  assert.equal(messages[1].role, 'user');
+  const content = messages[1].content;
+  assert.match(content, /## CV \/ Resume \(cv\.txt\)/);
+  assert.match(content, /## Experience, projects & examples of work/);
+  assert.match(content, /## Past cover letters \(writing-style examples\)/);
+  assert.match(content, /## Personalisation notes/);
+  assert.match(content, /Write a cover letter for the following job posting/);
+});
+
+test('buildMessages labels pasted job source', () => {
+  const messages = buildMessages(TEST_PROFILE, PASTED_JOB);
+  assert.match(messages[1].content, /## Job description \(pasted by user\)/);
+  assert.doesNotMatch(messages[1].content, /## Job posting \(from/);
+});
+
+test('buildMessages labels URL job source', () => {
+  const messages = buildMessages(TEST_PROFILE, URL_JOB);
+  assert.match(
+    messages[1].content,
+    /## Job posting \(from https:\/\/example\.com\/jobs\/123\)/
+  );
+  assert.doesNotMatch(messages[1].content, /pasted by user/);
+});
+
+test('buildMessages includes style preferences when provided', () => {
+  const messages = buildMessages(TEST_PROFILE, URL_JOB, 'Use bullet points');
+  assert.match(messages[1].content, /## Style preferences\nUse bullet points/);
+});
+
+test('buildMessages omits style section when not provided', () => {
+  const messages = buildMessages(TEST_PROFILE, URL_JOB);
+  assert.doesNotMatch(messages[1].content, /## Style preferences/);
+});
+
+test('buildMessages adds revision block when feedback and currentLetter present', () => {
+  const messages = buildMessages(
+    TEST_PROFILE,
+    URL_JOB,
+    null,
+    'Make it shorter',
+    'Dear Hiring Manager, ...'
+  );
+  const content = messages[1].content;
+  assert.match(content, /## Previous draft\nDear Hiring Manager, \.\.\./);
+  assert.match(content, /## Revision request\nMake it shorter/);
+  assert.match(content, /Rewrite the cover letter incorporating this feedback/);
+});
+
+test('buildMessages adds additional instructions for feedback-only', () => {
+  const messages = buildMessages(TEST_PROFILE, URL_JOB, null, 'Emphasize Go');
+  const content = messages[1].content;
+  assert.match(content, /## Additional instructions\nEmphasize Go/);
+  assert.doesNotMatch(content, /## Previous draft/);
+});
+
+test('buildMessages handles empty profile context', () => {
+  const messages = buildMessages({}, URL_JOB);
+  assert.match(messages[1].content, /\(no context provided\)/);
+});
+
+// ---- parseGapsJson ----
+
+test('parseGapsJson parses plain JSON object', () => {
+  const raw = JSON.stringify({
+    gaps: [{ area: 'Kubernetes', severity: 'missing', detail: 'No k8s experience.' }],
+  });
+  const gaps = parseGapsJson(raw);
+  assert.deepEqual(gaps, [
+    { area: 'Kubernetes', severity: 'missing', detail: 'No k8s experience.' },
+  ]);
+});
+
+test('parseGapsJson strips ```json fences', () => {
+  const raw = '```json\n{"gaps":[{"area":"Go","severity":"weak","detail":"thin"}]}\n```';
+  const gaps = parseGapsJson(raw);
+  assert.equal(gaps.length, 1);
+  assert.equal(gaps[0].area, 'Go');
+  assert.equal(gaps[0].severity, 'weak');
+});
+
+test('parseGapsJson returns null for malformed JSON', () => {
+  assert.equal(parseGapsJson('not json at all'), null);
+  assert.equal(parseGapsJson('{"gaps": ['), null);
+});
+
+test('parseGapsJson returns null for empty input', () => {
+  assert.equal(parseGapsJson(''), null);
+  assert.equal(parseGapsJson(null), null);
+});
+
+test('parseGapsJson normalizes unknown severity to weak', () => {
+  const raw = JSON.stringify({
+    gaps: [
+      { area: 'a', severity: 'critical', detail: 'x' },
+      { area: 'b', severity: 'missing', detail: 'y' },
+      { area: 'c', detail: 'no severity' },
+    ],
+  });
+  const gaps = parseGapsJson(raw);
+  assert.equal(gaps[0].severity, 'weak');
+  assert.equal(gaps[1].severity, 'missing');
+  assert.equal(gaps[2].severity, 'weak');
+});
+
+test('parseGapsJson truncates to 8 items', () => {
+  const gaps = Array.from({ length: 12 }, (_, i) => ({
+    area: `gap-${i}`,
+    severity: 'weak',
+    detail: 'd',
+  }));
+  const parsed = parseGapsJson(JSON.stringify({ gaps }));
+  assert.equal(parsed.length, 8);
+  assert.equal(parsed[0].area, 'gap-0');
+  assert.equal(parsed[7].area, 'gap-7');
+});
+
+test('parseGapsJson returns empty array for non-array gaps', () => {
+  assert.deepEqual(parseGapsJson('{"gaps": "none"}'), []);
+  assert.deepEqual(parseGapsJson('{"other": 1}'), []);
+  assert.deepEqual(parseGapsJson('{}'), []);
+});
+
+test('parseGapsJson filters items without string area and defaults detail', () => {
+  const raw = JSON.stringify({
+    gaps: [
+      { severity: 'weak' },
+      null,
+      'junk',
+      { area: 'Valid', severity: 'missing' },
+    ],
+  });
+  const gaps = parseGapsJson(raw);
+  assert.deepEqual(gaps, [{ area: 'Valid', severity: 'missing', detail: '' }]);
+});
+
+// ---- openRouterError ----
+
+function fakeRes(status, headers = {}, err = undefined) {
+  return { status, headers: { get: (n) => (n in headers ? headers[n] : null) }, __err: err };
+}
+
+test('openRouterError maps 401 to invalid API key message', () => {
+  const r = openRouterError(fakeRes(401), undefined);
+  assert.equal(r.error, 'Invalid API key. Check your key in the profile settings.');
+  assert.equal(r.code, 401);
+  assert.equal(r.retryAfter, null);
+});
+
+test('openRouterError maps 402 to credits message', () => {
+  const r = openRouterError(fakeRes(402), undefined);
+  assert.match(r.error, /Insufficient credits/);
+  assert.equal(r.code, 402);
+});
+
+test('openRouterError maps 429 with Retry-After to seconds message', () => {
+  const r = openRouterError(fakeRes(429, { 'Retry-After': '30' }), undefined);
+  assert.match(r.error, /Rate limited\. Try again in ~30 s\./);
+  assert.equal(r.retryAfter, 30);
+  assert.equal(r.code, 429);
+});
+
+test('openRouterError maps 429 without Retry-After', () => {
+  const r = openRouterError(fakeRes(429), undefined);
+  assert.equal(r.error, 'Rate limited. Try again in a moment.');
+  assert.equal(r.retryAfter, null);
+});
+
+test('openRouterError maps 503 to model unavailable message', () => {
+  const r = openRouterError(fakeRes(503), undefined);
+  assert.match(r.error, /model is currently unavailable/);
+  assert.match(r.error, /openrouter\/free/);
+});
+
+test('openRouterError prefers err.message and err.code for unknown codes', () => {
+  const r = openRouterError(fakeRes(500), { code: 502, message: 'upstream blew up' });
+  assert.equal(r.error, 'upstream blew up');
+  assert.equal(r.code, 502);
+});
+
+test('openRouterError falls back to HTTP status when no error info', () => {
+  const r = openRouterError(fakeRes(418), undefined);
+  assert.equal(r.error, 'HTTP 418');
+  assert.equal(r.code, 418);
+});
+
+// ---- openRouterChat ----
+
+test('openRouterChat returns content on success and sends auth headers', async () => {
+  let captured;
+  setFetch(async (url, opts) => {
+    captured = { url, opts };
+    return chatResponse('Hello letter');
+  });
+  const result = await openRouterChat(TEST_PROFILE, [{ role: 'user', content: 'hi' }], 0.7);
+  assert.deepEqual(result, { ok: true, content: 'Hello letter' });
+  assert.equal(captured.url, 'https://openrouter.ai/api/v1/chat/completions');
+  assert.equal(captured.opts.headers.Authorization, 'Bearer test-key');
+  const body = JSON.parse(captured.opts.body);
+  assert.equal(body.model, 'openrouter/free');
+  assert.equal(body.temperature, 0.7);
+});
+
+test('openRouterChat returns ok:false when response contains data.error', async () => {
+  setFetch(async () =>
+    jsonResponse(200, { error: { code: 401, message: 'bad key' } })
+  );
+  const result = await openRouterChat(TEST_PROFILE, [], 0.7);
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'Invalid API key. Check your key in the profile settings.');
+  assert.equal(result.code, 401);
+});
+
+test('openRouterChat maps TimeoutError to timeout message', async () => {
+  const timeoutErr = new Error('timed out');
+  timeoutErr.name = 'TimeoutError';
+  setFetch(async () => {
+    throw timeoutErr;
+  });
+  const result = await openRouterChat(TEST_PROFILE, [], 0.7);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /timed out/i);
+  assert.equal(result.code, 408);
+  assert.equal(result.retryAfter, null);
+});
+
+test('openRouterChat maps generic fetch failure to network error', async () => {
+  setFetch(async () => {
+    throw new Error('ECONNREFUSED');
+  });
+  const result = await openRouterChat(TEST_PROFILE, [], 0.7);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Network error reaching OpenRouter: ECONNREFUSED/);
+  assert.equal(result.code, null);
+});
+
+test('openRouterChat uses DEFAULT_MODEL when profile.model missing', async () => {
+  let captured;
+  setFetch(async (url, opts) => {
+    captured = JSON.parse(opts.body);
+    return chatResponse('x');
+  });
+  await openRouterChat({ apiKey: 'k' }, [], 0.5);
+  assert.equal(captured.model, DEFAULT_MODEL);
+});
+
+// ---- handleGenerate ----
+
+test('handleGenerate returns error when no API key configured (no fetch call)', async () => {
+  storedProfile = null;
+  let fetchCalled = false;
+  setFetch(async () => {
+    fetchCalled = true;
+    return chatResponse('should not happen');
+  });
+  const result = await handleGenerate({ job: URL_JOB });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /No API key configured/);
+  assert.equal(fetchCalled, false);
+});
+
+test('handleGenerate returns letter on success', async () => {
+  setFetch(async () => chatResponse('  Dear team, here is my letter.  '));
+  const result = await handleGenerate({ job: URL_JOB });
+  assert.deepEqual(result, { ok: true, letter: 'Dear team, here is my letter.' });
+});
+
+test('handleGenerate propagates API error contract', async () => {
+  setFetch(async () =>
+    jsonResponse(429, { error: { code: 429, message: 'slow down' } }, { 'Retry-After': '10' })
+  );
+  const result = await handleGenerate({ job: URL_JOB });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Rate limited\. Try again in ~10 s\./);
+  assert.equal(result.retryAfter, 10);
+});
+
+test('handleGenerate returns error on empty model content', async () => {
+  setFetch(async () => chatResponse('   '));
+  const result = await handleGenerate({ job: URL_JOB });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /empty response/);
+});
+
+// ---- handleAnalyzeGaps ----
+
+test('handleAnalyzeGaps returns normalized gaps from model JSON', async () => {
+  const modelJson = JSON.stringify({
+    gaps: [
+      { area: 'Kubernetes', severity: 'missing', detail: 'No k8s anywhere.' },
+      { area: 'Go', severity: 'weird', detail: 'Only mentioned briefly.' },
+    ],
+  });
+  setFetch(async () => chatResponse(modelJson));
+  const result = await handleAnalyzeGaps({ job: URL_JOB, letter: 'Dear team...' });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.gaps, [
+    { area: 'Kubernetes', severity: 'missing', detail: 'No k8s anywhere.' },
+    { area: 'Go', severity: 'weak', detail: 'Only mentioned briefly.' },
+  ]);
+});
+
+test('handleAnalyzeGaps handles fenced JSON response', async () => {
+  setFetch(async () => chatResponse('```json\n{"gaps":[]}\n```'));
+  const result = await handleAnalyzeGaps({ job: PASTED_JOB, letter: 'letter' });
+  assert.deepEqual(result, { ok: true, gaps: [] });
+});
+
+test('handleAnalyzeGaps returns error when response is unparseable', async () => {
+  setFetch(async () => chatResponse('I could not analyze this, sorry!'));
+  const result = await handleAnalyzeGaps({ job: URL_JOB, letter: 'letter' });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Could not parse the gap analysis response/);
+});
+
+test('handleAnalyzeGaps returns error when no API key', async () => {
+  storedProfile = { cv: { text: 'x' } };
+  setFetch(async () => {
+    throw new Error('should not be called');
+  });
+  const result = await handleAnalyzeGaps({ job: URL_JOB, letter: 'letter' });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /No API key configured/);
+});
