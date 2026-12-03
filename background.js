@@ -1,4 +1,4 @@
-const DEFAULT_MODEL = 'meta-llama/llama-3.3-70b-instruct:free';
+const DEFAULT_MODEL = 'openrouter/free';
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'getJobText') {
@@ -9,6 +9,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === 'generateCoverLetter') {
     handleGenerate(msg).then(sendResponse).catch((err) => {
+      sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
+    });
+    return true;
+  }
+  if (msg.type === 'getQuota') {
+    handleGetQuota().then(sendResponse).catch((err) => {
       sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
     });
     return true;
@@ -95,11 +101,8 @@ async function handleGenerate({ job, feedback, currentLetter }) {
 
   const data = await res.json().catch(() => ({}));
 
-  if (!res.ok) {
-    const detail = data.error && data.error.message
-      ? data.error.message
-      : `HTTP ${res.status}`;
-    return { ok: false, error: detail };
+  if (data.error || !res.ok) {
+    return { ok: false, ...openRouterError(res, data.error) };
   }
 
   const letter = data.choices && data.choices[0] && data.choices[0].message
@@ -111,6 +114,66 @@ async function handleGenerate({ job, feedback, currentLetter }) {
   }
 
   return { ok: true, letter: letter.trim() };
+}
+
+function openRouterError(res, err) {
+  const code = (err && err.code) || res.status || null;
+  const retryAfterHeader = res.headers && res.headers.get ? res.headers.get('Retry-After') : null;
+  const retryAfter = retryAfterHeader !== null ? Number(retryAfterHeader) : null;
+
+  let message;
+  if (err && err.message) {
+    message = err.message;
+  } else {
+    message = `HTTP ${code || 'unknown'}`;
+  }
+
+  if (code === 401) {
+    message = 'Invalid API key. Check your key in the profile settings.';
+  } else if (code === 402) {
+    message = 'Insufficient credits, or the free daily request cap was reached.';
+  } else if (code === 429) {
+    message = retryAfter !== null && !Number.isNaN(retryAfter)
+      ? `Rate limited. Try again in ~${retryAfter} s.`
+      : 'Rate limited. Try again in a moment.';
+  } else if (code === 503) {
+    message = 'The chosen model is currently unavailable. Try the model "openrouter/free" which auto-selects an available model.';
+  }
+
+  return { error: message, code, retryAfter: retryAfter !== null && !Number.isNaN(retryAfter) ? retryAfter : null };
+}
+
+async function handleGetQuota() {
+  const { profile } = await chrome.storage.local.get('profile');
+  if (!profile || !profile.apiKey) {
+    return { ok: false, error: 'No API key configured. Click the gear icon to set up your profile.' };
+  }
+
+  const res = await fetch('https://openrouter.ai/api/v1/key', {
+    method: 'GET',
+    headers: {
+      'Authorization': `Bearer ${profile.apiKey}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': 'https://github.com/cover-letter-drafter',
+      'X-Title': 'Cover Letter Drafter',
+    },
+  });
+
+  const data = await res.json().catch(() => ({}));
+
+  if (!res.ok || data.error) {
+    return { ok: false, ...openRouterError(res, data.error) };
+  }
+
+  const d = data.data || data;
+  const quota = {};
+  if (d.limit !== undefined) quota.limit = d.limit;
+  if (d.limit_remaining !== undefined) quota.limit_remaining = d.limit_remaining;
+  if (d.usage !== undefined) quota.usage = d.usage;
+  if (d.is_free_tier !== undefined) quota.is_free_tier = d.is_free_tier;
+  if (d.free_model_daily_requests !== undefined) quota.free_model_daily_requests = d.free_model_daily_requests;
+  if (!Object.keys(quota).length) quota.raw = d;
+  return { ok: true, quota };
 }
 
 function buildMessages(profile, job, feedback, currentLetter) {
@@ -130,7 +193,9 @@ function buildMessages(profile, job, feedback, currentLetter) {
     `Do not include a date, a subject line, or placeholders like [Your Name]. ` +
     `Output ONLY the cover letter text — no preamble, no commentary, no markdown headers.`,
     `## Candidate context\n${ctx.join('\n\n') || '(no context provided)'}`,
-    `## Job posting (from ${job.url})\nTitle: ${job.title}\n\n${job.text}`,
+    job.source === 'pasted'
+      ? `## Job description (pasted by user)\nTitle: ${job.title}\n\n${job.text}`
+      : `## Job posting (from ${job.url})\nTitle: ${job.title}\n\n${job.text}`,
   ];
 
   if (currentLetter && feedback) {
