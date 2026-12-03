@@ -21,6 +21,8 @@ const els = {
   output: $('draft-output'),
   error: $('draft-error'),
   spinner: $('spinner'),
+  gapAnalysis: $('gap-analysis'),
+  gapList: $('gap-list'),
   feedbackWrap: $('feedback-wrap'),
   feedback: $('feedback'),
   style: $('style'),
@@ -128,6 +130,8 @@ function resetDraftState() {
   els.spinner.classList.add('hidden');
   els.feedback.value = '';
   els.feedbackWrap.classList.add('hidden');
+  els.gapAnalysis.classList.add('hidden');
+  els.gapList.innerHTML = '';
   els.pasteJob.value = '';
   els.copyBtn.classList.add('hidden');
   els.downloadBtn.classList.add('hidden');
@@ -362,6 +366,9 @@ async function generate() {
     els.pageInfo.textContent = lastJob.source === 'pasted'
       ? 'Using pasted job description'
       : `Page: ${lastJob.title.slice(0, 80)}`;
+
+    // 3. Second LLM pass — gap analysis (non-blocking for the letter itself).
+    runGapAnalysis();
   } catch (err) {
     const retry = err.retryAfter ? ` (retry in ~${err.retryAfter}s)` : '';
     showError((err.message || String(err)) + retry);
@@ -371,6 +378,52 @@ async function generate() {
     els.spinner.classList.add('hidden');
     els.generateBtn.disabled = false;
   }
+}
+
+async function runGapAnalysis() {
+  els.gapAnalysis.classList.add('hidden');
+  els.gapList.innerHTML = '';
+  try {
+    const resp = await withTimeout(
+      chrome.runtime.sendMessage({ type: 'analyzeGaps', job: lastJob, letter: currentLetter }),
+      150000,
+      'Timed out waiting for gap analysis.'
+    );
+    if (!resp || !resp.ok || !Array.isArray(resp.gaps)) return;
+    renderGaps(resp.gaps);
+  } catch (_) {
+    // Gap analysis is best-effort — the letter is already usable.
+  }
+}
+
+function renderGaps(gaps) {
+  if (!gaps.length) {
+    const li = document.createElement('li');
+    li.className = 'gap-item';
+    li.innerHTML = '<span class="gap-dot" style="background:#16a34a"></span><span>No obvious gaps found.</span>';
+    els.gapList.appendChild(li);
+  } else {
+    for (const g of gaps) {
+      const li = document.createElement('li');
+      li.className = 'gap-item';
+      const dot = document.createElement('span');
+      dot.className = `gap-dot ${g.severity === 'missing' ? 'red' : 'yellow'}`;
+      const text = document.createElement('span');
+      const area = document.createElement('span');
+      area.className = 'gap-area';
+      area.textContent = g.area;
+      text.appendChild(area);
+      if (g.detail) {
+        const detail = document.createElement('span');
+        detail.className = 'gap-detail';
+        detail.textContent = ` — ${g.detail}`;
+        text.appendChild(detail);
+      }
+      li.append(dot, text);
+      els.gapList.appendChild(li);
+    }
+  }
+  els.gapAnalysis.classList.remove('hidden');
 }
 
 function withTimeout(promise, ms, message) {

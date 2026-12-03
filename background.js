@@ -17,6 +17,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     });
     return true;
   }
+  if (msg.type === 'analyzeGaps') {
+    handleAnalyzeGaps(msg).then(sendResponse).catch((err) => {
+      sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
+    });
+    return true;
+  }
   if (msg.type === 'getQuota') {
     handleGetQuota().then(sendResponse).catch((err) => {
       sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -84,12 +90,24 @@ async function handleGenerate({ job, style, feedback, currentLetter }) {
     return { ok: false, error: 'No API key configured. Click the gear icon to set up your profile.' };
   }
 
-  const messages = buildMessages(profile, job, style, feedback, currentLetter);
+  const result = await openRouterChat(profile, messages, 0.7);
+  if (!result.ok) return result;
 
+  const letter = (result.content || '').trim();
+  if (!letter) {
+    return { ok: false, error: 'Model returned an empty response. Try a different model.' };
+  }
+
+  return { ok: true, letter };
+}
+
+// Shared OpenRouter chat call: fetch + timeout + error normalization.
+// Returns { ok:true, content } or { ok:false, error, code, retryAfter }.
+async function openRouterChat(profile, messages, temperature) {
   const body = {
     model: profile.model || DEFAULT_MODEL,
     messages,
-    temperature: 0.7,
+    temperature,
   };
 
   let res;
@@ -128,15 +146,77 @@ async function handleGenerate({ job, style, feedback, currentLetter }) {
     return { ok: false, ...openRouterError(res, data.error) };
   }
 
-  const letter = data.choices && data.choices[0] && data.choices[0].message
+  const content = data.choices && data.choices[0] && data.choices[0].message
     ? data.choices[0].message.content
     : '';
 
-  if (!letter.trim()) {
-    return { ok: false, error: 'Model returned an empty response. Try a different model.' };
+  return { ok: true, content };
+}
+
+// Second LLM pass: find job requirements the candidate can't evidence well.
+async function handleAnalyzeGaps({ job, letter }) {
+  const { profile } = await chrome.storage.local.get('profile');
+  if (!profile || !profile.apiKey) {
+    return { ok: false, error: 'No API key configured.' };
   }
 
-  return { ok: true, letter: letter.trim() };
+  const ctx = buildContextSections(profile);
+  const jobSection = job.source === 'pasted'
+    ? `## Job description (pasted by user)\nTitle: ${job.title}\n\n${job.text}`
+    : `## Job posting (from ${job.url})\nTitle: ${job.title}\n\n${job.text}`;
+
+  const messages = [
+    {
+      role: 'system',
+      content: 'You are a blunt but constructive career coach. You audit cover letters against job descriptions and candidate profiles. You output ONLY valid JSON.',
+    },
+    {
+      role: 'user',
+      content: [
+        `Audit this cover letter draft against the job description and the candidate's profile documents.`,
+        `Identify areas where the job requires experience, skills, or examples that the candidate has NOT provided, or only provided weak/brief evidence for.`,
+        `Judge evidence across ALL candidate context (CV, experience docs, past cover letters) AND the letter itself — an area is only "missing" if nothing in the profile supports it.`,
+        `Return ONLY a JSON object, no markdown fences, no commentary:`,
+        `{"gaps":[{"area":"short label, e.g. '5+ years Kubernetes'","severity":"missing"|"weak","detail":"one sentence: what's absent or thin"}]}`,
+        `severity "missing" = no relevant experience or examples anywhere in the profile.`,
+        `severity "weak" = some relevant evidence exists but it is thin, brief, or not demonstrated with a concrete example.`,
+        `Max 8 gaps, most important first. If the letter covers everything well, return {"gaps":[]}.`,
+        `## Candidate context\n${ctx.join('\n\n') || '(no context provided)'}`,
+        jobSection,
+        `## Cover letter draft\n${letter}`,
+      ].join('\n\n'),
+    },
+  ];
+
+  const result = await openRouterChat(profile, messages, 0.2);
+  if (!result.ok) return result;
+
+  const parsed = parseGapsJson(result.content);
+  if (!parsed) {
+    return { ok: false, error: 'Could not parse the gap analysis response.' };
+  }
+  return { ok: true, gaps: parsed };
+}
+
+function parseGapsJson(content) {
+  if (!content) return null;
+  let text = content.trim();
+  // Strip markdown code fences if the model added them.
+  text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  try {
+    const obj = JSON.parse(text);
+    const gaps = Array.isArray(obj.gaps) ? obj.gaps : [];
+    return gaps
+      .filter((g) => g && typeof g.area === 'string')
+      .slice(0, 8)
+      .map((g) => ({
+        area: g.area,
+        severity: g.severity === 'missing' ? 'missing' : 'weak',
+        detail: typeof g.detail === 'string' ? g.detail : '',
+      }));
+  } catch (_) {
+    return null;
+  }
 }
 
 function openRouterError(res, err) {
@@ -200,7 +280,7 @@ async function handleGetQuota() {
   return { ok: true, quota };
 }
 
-function buildMessages(profile, job, style, feedback, currentLetter) {
+function buildContextSections(profile) {
   const ctx = [];
   if (profile.cv && profile.cv.text) {
     ctx.push(`## CV / Resume (${profile.cv.name || 'uploaded file'})\n${profile.cv.text}`);
@@ -220,6 +300,11 @@ function buildMessages(profile, job, style, feedback, currentLetter) {
   if (profile.personalization) {
     ctx.push(`## Personalisation notes\n${profile.personalization}`);
   }
+  return ctx;
+}
+
+function buildMessages(profile, job, style, feedback, currentLetter) {
+  const ctx = buildContextSections(profile);
 
   const userContent = [
     `Write a cover letter for the following job posting. ` +
