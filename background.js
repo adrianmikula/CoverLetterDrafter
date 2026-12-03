@@ -92,16 +92,35 @@ async function handleGenerate({ job, feedback, currentLetter }) {
     temperature: 0.7,
   };
 
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${profile.apiKey}`,
-      'Content-Type': 'application/json',
-      'HTTP-Referer': 'https://github.com/cover-letter-drafter',
-      'X-Title': 'Cover Letter Drafter',
-    },
-    body: JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${profile.apiKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'https://github.com/cover-letter-drafter',
+        'X-Title': 'Cover Letter Drafter',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(120000),
+    });
+  } catch (err) {
+    if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+      return {
+        ok: false,
+        error: 'Request timed out — the model took too long to respond. Try again, or switch to a faster model.',
+        code: 408,
+        retryAfter: null,
+      };
+    }
+    return {
+      ok: false,
+      error: `Network error reaching OpenRouter: ${err && err.message ? err.message : err}. Check your connection.`,
+      code: null,
+      retryAfter: null,
+    };
+  }
 
   const data = await res.json().catch(() => ({}));
 
@@ -161,6 +180,7 @@ async function handleGetQuota() {
       'HTTP-Referer': 'https://github.com/cover-letter-drafter',
       'X-Title': 'Cover Letter Drafter',
     },
+    signal: AbortSignal.timeout(15000),
   });
 
   const data = await res.json().catch(() => ({}));

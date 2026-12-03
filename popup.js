@@ -307,8 +307,12 @@ async function generate() {
       els.pageInfo.textContent = 'Using pasted job description — generating…';
     } else {
       if (!tab) throw new Error('No active tab found.');
-      const jobResp = await chrome.runtime.sendMessage({ type: 'getJobText', tabId: tab.id });
-      if (!jobResp.ok) throw new Error(jobResp.error);
+      const jobResp = await withTimeout(
+        chrome.runtime.sendMessage({ type: 'getJobText', tabId: tab.id }),
+        30000,
+        'Timed out extracting the job description from the page.'
+      );
+      if (!jobResp || !jobResp.ok) throw new Error((jobResp && jobResp.error) || 'Could not extract job description.');
 
       lastJob = jobResp.job;
       els.pageInfo.textContent =
@@ -316,15 +320,19 @@ async function generate() {
     }
 
     // 2. Generate / revise.
-    const genResp = await chrome.runtime.sendMessage({
-      type: 'generateCoverLetter',
-      job: lastJob,
-      feedback: els.feedback.value.trim() || undefined,
-      currentLetter: currentLetter || undefined,
-    });
-    if (!genResp.ok) {
-      const err = new Error(genResp.error);
-      err.retryAfter = genResp.retryAfter;
+    const genResp = await withTimeout(
+      chrome.runtime.sendMessage({
+        type: 'generateCoverLetter',
+        job: lastJob,
+        feedback: els.feedback.value.trim() || undefined,
+        currentLetter: currentLetter || undefined,
+      }),
+      150000,
+      'Timed out waiting for the extension service worker. Try again.'
+    );
+    if (!genResp || !genResp.ok) {
+      const err = new Error((genResp && genResp.error) || 'Unknown error — no response from the service worker.');
+      err.retryAfter = genResp && genResp.retryAfter;
       throw err;
     }
 
@@ -347,6 +355,17 @@ async function generate() {
     els.spinner.classList.add('hidden');
     els.generateBtn.disabled = false;
   }
+}
+
+function withTimeout(promise, ms, message) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => {
+      const err = new Error(message);
+      err.timedOut = true;
+      reject(err);
+    }, ms)),
+  ]);
 }
 
 function showError(msg) {
