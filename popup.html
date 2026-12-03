@@ -17,16 +17,15 @@
       <p class="hint">Get a free key at openrouter.ai. <a href="https://openrouter.ai/keys" target="_blank">Create one</a></p>
 
       <label for="model">Model</label>
-      <input type="text" id="model" list="free-models" placeholder="meta-llama/llama-3.3-70b-instruct:free">
+      <input type="text" id="model" list="free-models" placeholder="openrouter/free">
       <datalist id="free-models">
-        <option value="meta-llama/llama-3.3-70b-instruct:free"></option>
-        <option value="deepseek/deepseek-chat-v3-0324:free"></option>
-        <option value="qwen/qwen3-235b-a22b:free"></option>
-        <option value="google/gemma-3-27b-it:free"></option>
-        <option value="z-ai/glm-4.5-air:free"></option>
-        <option value="moonshotai/kimi-k2:free"></option>
+        <option value="openrouter/free"></option>
+        <option value="google/gemma-4-31b-it:free"></option>
+        <option value="nvidia/nemotron-3-ultra-550b-a55b:free"></option>
+        <option value="google/gemma-4-26b-a4b-it:free"></option>
+        <option value="nvidia/nemotron-3.5-lightning:free"></option>
       </datalist>
-      <p class="hint">Free models rotate — check <a href="https://openrouter.ai/models?q=free" target="_blank">openrouter.ai/models</a> for current options.</p>
+      <p class="hint"><code>openrouter/free</code> auto-selects a live free model. Check <a href="https://openrouter.ai/models?q=free" target="_blank">openrouter.ai/models</a> for current options.</p>
 
       <label for="cv-file">CV / resume (PDF, TXT or MD)</label>
       <input type="file" id="cv-file" accept=".pdf,.txt,.md,.markdown">
@@ -53,6 +52,12 @@
       </header>
 
       <p class="hint" id="page-info">Reading page…</p>
+      <p class="hint" id="quota-info"></p>
+
+      <details class="paste-job">
+        <summary>Paste job description instead (fallback if page extraction fails)</summary>
+        <textarea id="paste-job" rows="8" placeholder="Paste the job posting text here…"></textarea>
+      </details>
 
       <div id="draft-output" class="output hidden"></div>
       <p id="draft-error" class="error hidden"></p>

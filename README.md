@@ -9,9 +9,11 @@ cover letters from the job posting on the current page.
    upload your CV (PDF/TXT/MD), and paste in your experience, key projects,
    and other context. Stored in `chrome.storage.local` — never leaves your
    browser except to OpenRouter.
-2. **Draft:** on any job posting page, click the extension icon and hit
-   "Draft cover letter". A content script extracts the page text, sends it
-   plus your profile to OpenRouter, and shows the letter.
+2. **Draft:** on any job posting page, click the extension icon (opens the
+   side panel) and hit "Draft cover letter". A content script extracts the
+   page text, sends it plus your profile to OpenRouter, and shows the
+   letter. If extraction fails — or proactively — paste the job text into
+   the "Paste job description instead" box.
 3. **Refine:** type feedback ("shorter", "more emphasis on X") and hit
    Regenerate — the previous draft + feedback are sent back for a rewrite.
    Copy or download the result as `.txt`.
@@ -30,14 +32,13 @@ cover letters from the job posting on the current page.
   TXT/MD files are read as plain text. Scanned/image-only PDFs won't work
   (no OCR). To update pdfjs: `npm install pdfjs-dist@<version>` and copy
   `legacy/build/pdf.min.mjs` + `pdf.worker.min.mjs` into `vendor/`.
-- **Free models** on OpenRouter rotate; the default is
-  `meta-llama/llama-3.3-70b-instruct:free`. Check
+- **Free models** on OpenRouter rotate; the default is `openrouter/free`,
+  which auto-selects a live free model. Check
   <https://openrouter.ai/models?q=free> and edit the Model field if needed.
 - Page extraction is heuristic — it prefers `article`/`main`/common job-board
   containers and strips nav/footer boilerplate. On unusual pages it falls back
   to the whole page text (truncated at ~20k chars). If extraction misses the
-  posting, the error tells you to try another page; there's no manual paste
-  fallback yet.
+  posting, use the paste box in the draft view as a fallback.
 - API key is stored in plain text in `chrome.storage.local` (standard for
   MV3 extensions). Don't sync this profile to other machines.
 

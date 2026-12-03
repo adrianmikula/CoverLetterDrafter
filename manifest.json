@@ -3,14 +3,22 @@
   "name": "Cover Letter Drafter",
   "version": "0.1.0",
   "description": "Draft tailored cover letters from the job description on the current page using an LLM.",
-  "permissions": ["storage", "unlimitedStorage", "activeTab", "scripting"],
+  "permissions": ["storage", "unlimitedStorage", "activeTab", "scripting", "sidePanel"],
   "host_permissions": ["https://openrouter.ai/*"],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
-    "default_popup": "popup.html",
-    "default_title": "Draft a cover letter"
+    "default_title": "Draft a cover letter",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "popup.html"
   },
   "web_accessible_resources": [
     {

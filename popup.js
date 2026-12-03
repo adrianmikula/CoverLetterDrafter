@@ -14,6 +14,8 @@ const els = {
   saveStatus: $('save-status'),
   editProfile: $('edit-profile'),
   pageInfo: $('page-info'),
+  quotaInfo: $('quota-info'),
+  pasteJob: $('paste-job'),
   output: $('draft-output'),
   error: $('draft-error'),
   feedback: $('feedback'),
@@ -77,6 +79,32 @@ function showSetup(profile = {}) {
 function showDraft(profile) {
   els.setupView.classList.add('hidden');
   els.draftView.classList.remove('hidden');
+  refreshQuota();
+}
+
+async function refreshQuota() {
+  try {
+    const resp = await chrome.runtime.sendMessage({ type: 'getQuota' });
+    if (!resp || !resp.ok || !resp.quota) { els.quotaInfo.textContent = ''; return; }
+    const q = resp.quota;
+    const fmdr = q.free_model_daily_requests;
+    let text = '';
+    if (fmdr && typeof fmdr === 'object') {
+      const remaining = fmdr.remaining ?? fmdr.remaining_requests ?? fmdr.limit_remaining;
+      const limit = fmdr.limit ?? fmdr.daily_limit;
+      if (remaining !== undefined && limit !== undefined) {
+        text = `Free requests left today: ${remaining}/${limit}`;
+      } else if (remaining !== undefined) {
+        text = `Free requests left today: ${remaining}`;
+      }
+    }
+    if (!text && q.limit_remaining !== undefined) {
+      text = `Credits remaining: ${q.limit_remaining}${q.limit !== undefined ? ` / ${q.limit}` : ''}`;
+    }
+    els.quotaInfo.textContent = text;
+  } catch (_) {
+    // Quota display is best-effort — stay silent on failure.
+  }
 }
 
 // ---------- Setup ----------
@@ -131,7 +159,7 @@ els.saveBtn.addEventListener('click', async () => {
 
   const profile = {
     apiKey,
-    model: els.model.value.trim(),
+    model: els.model.value.trim() || 'openrouter/free',
     cv: cvData,
     about: els.about.value.trim(),
     projects: els.projects.value.trim(),
@@ -178,25 +206,43 @@ async function generate() {
   els.generateBtn.textContent = 'Working…';
 
   try {
-    // 1. Grab job description from the active tab.
+    // 1. Grab job description — from the pasted textarea if provided,
+    //    otherwise extract it from the active tab.
     els.pageInfo.textContent = 'Reading page…';
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const jobResp = await chrome.runtime.sendMessage({ type: 'getJobText', tabId: tab.id });
-    if (!jobResp.ok) throw new Error(jobResp.error);
+    const pasted = els.pasteJob.value.trim();
 
-    lastJob = jobResp.job;
-    els.pageInfo.textContent =
-      `Page: ${lastJob.title.slice(0, 80)}${lastJob.truncated ? ' (truncated)' : ''}`;
+    if (pasted) {
+      lastJob = {
+        title: pasted.replace(/\s+/g, ' ').slice(0, 80) || 'Pasted job description',
+        url: (tab && tab.url) || 'pasted',
+        text: pasted.slice(0, 20000),
+        truncated: pasted.length > 20000,
+        source: 'pasted',
+      };
+      els.pageInfo.textContent = 'Using pasted job description — generating…';
+    } else {
+      if (!tab) throw new Error('No active tab found.');
+      const jobResp = await chrome.runtime.sendMessage({ type: 'getJobText', tabId: tab.id });
+      if (!jobResp.ok) throw new Error(jobResp.error);
+
+      lastJob = jobResp.job;
+      els.pageInfo.textContent =
+        `Page: ${lastJob.title.slice(0, 80)}${lastJob.truncated ? ' (truncated)' : ''} — generating…`;
+    }
 
     // 2. Generate / revise.
-    els.pageInfo.textContent += ' — generating…';
     const genResp = await chrome.runtime.sendMessage({
       type: 'generateCoverLetter',
       job: lastJob,
       feedback: els.feedback.value.trim() || undefined,
       currentLetter: currentLetter || undefined,
     });
-    if (!genResp.ok) throw new Error(genResp.error);
+    if (!genResp.ok) {
+      const err = new Error(genResp.error);
+      err.retryAfter = genResp.retryAfter;
+      throw err;
+    }
 
     currentLetter = genResp.letter;
     els.output.textContent = currentLetter;
@@ -204,9 +250,12 @@ async function generate() {
     els.copyBtn.classList.remove('hidden');
     els.downloadBtn.classList.remove('hidden');
     els.generateBtn.textContent = 'Regenerate';
-    els.pageInfo.textContent = `Page: ${lastJob.title.slice(0, 80)}`;
+    els.pageInfo.textContent = lastJob.source === 'pasted'
+      ? 'Using pasted job description'
+      : `Page: ${lastJob.title.slice(0, 80)}`;
   } catch (err) {
-    showError(err.message || String(err));
+    const retry = err.retryAfter ? ` (retry in ~${err.retryAfter}s)` : '';
+    showError((err.message || String(err)) + retry);
     els.pageInfo.textContent = 'Ready.';
     els.generateBtn.textContent = currentLetter ? 'Regenerate' : 'Draft cover letter';
   } finally {

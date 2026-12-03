@@ -1,5 +1,9 @@
 const DEFAULT_MODEL = 'openrouter/free';
 
+try {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+} catch (_) {}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'getJobText') {
     handleGetJobText(msg.tabId).then(sendResponse).catch((err) => {
