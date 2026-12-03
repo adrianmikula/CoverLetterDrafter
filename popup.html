@@ -31,14 +31,18 @@
       <input type="file" id="cv-file" accept=".pdf,.txt,.md,.markdown">
       <p class="hint" id="cv-status">No file selected.</p>
 
-      <label for="about">About me — experience, skills, industries</label>
-      <textarea id="about" rows="5" placeholder="e.g. 8 years as a backend engineer in fintech and healthtech. Strong in distributed systems, Go, PostgreSQL. Led migration of payments platform serving 2M users..."></textarea>
+      <label for="docs-file">Experience, projects &amp; work examples (PDF, TXT or MD — multiple allowed)</label>
+      <input type="file" id="docs-file" accept=".pdf,.txt,.md,.markdown" multiple>
+      <div id="docs-list" class="file-list"></div>
+      <p class="hint">Project write-ups, achievements, skills in context, links to work, etc.</p>
 
-      <label for="projects">Key projects &amp; examples of your work</label>
-      <textarea id="projects" rows="5" placeholder="e.g. Built a real-time fraud detection pipeline that cut false positives 40%. Open-source CLI tool with 3k stars..."></textarea>
+      <label for="letters-file">Past cover letters (optional — used as writing-style examples)</label>
+      <input type="file" id="letters-file" accept=".pdf,.txt,.md,.markdown" multiple>
+      <div id="letters-list" class="file-list"></div>
+      <p class="hint">Tip: upload cover letters for a range of roles, industries, and tech stacks — the model learns your voice and structure from them.</p>
 
-      <label for="extras">Anything else (portfolio links, preferences, things to emphasize or avoid)</label>
-      <textarea id="extras" rows="3" placeholder="e.g. Portfolio: github.com/me — emphasize leadership and mentoring. Never mention the 2021 layoff."></textarea>
+      <label for="personalization">Personalisation details (optional)</label>
+      <textarea id="personalization" rows="3" placeholder="Anything not covered by the uploads — e.g. portfolio links, things to emphasize or avoid, pronouns, location constraints."></textarea>
 
       <button id="save-profile" class="primary">Save profile</button>
       <p id="save-status" class="status"></p>

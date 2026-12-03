@@ -7,9 +7,11 @@ const els = {
   model: $('model'),
   cvFile: $('cv-file'),
   cvStatus: $('cv-status'),
-  about: $('about'),
-  projects: $('projects'),
-  extras: $('extras'),
+  docsFile: $('docs-file'),
+  docsList: $('docs-list'),
+  lettersFile: $('letters-file'),
+  lettersList: $('letters-list'),
+  personalization: $('personalization'),
   saveBtn: $('save-profile'),
   saveStatus: $('save-status'),
   editProfile: $('edit-profile'),
@@ -24,7 +26,9 @@ const els = {
   downloadBtn: $('download-btn'),
 };
 
-let cvData = null;   // { kind: 'text', name, text }
+let cvData = null;        // { kind: 'text', name, text }
+let docsList = [];        // [{ name, text }] — experience/projects/examples
+let lettersList = [];     // [{ name, text }] — past cover letters (style examples)
 let currentLetter = '';
 let lastJob = null;
 let pdfjsLib = null;
@@ -53,6 +57,28 @@ async function extractPdfText(dataUrl) {
   return pages.join('\n\n');
 }
 
+const MAX_FILE_CHARS = 12000;
+
+// Read a .pdf/.txt/.md file and return its text content.
+async function fileToText(file) {
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+
+  let text;
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+    text = await extractPdfText(dataUrl);
+  } else {
+    text = atob(dataUrl.split(',')[1] || '');
+  }
+  text = (text || '').trim();
+  if (!text) throw new Error('No text could be extracted (scanned PDF?)');
+  return text.slice(0, MAX_FILE_CHARS);
+}
+
 init();
 
 async function init() {
@@ -69,11 +95,13 @@ function showSetup(profile = {}) {
   els.draftView.classList.add('hidden');
   els.apiKey.value = profile.apiKey || '';
   els.model.value = profile.model || '';
-  els.about.value = profile.about || '';
-  els.projects.value = profile.projects || '';
-  els.extras.value = profile.extras || '';
+  els.personalization.value = profile.personalization || profile.extras || '';
   cvData = profile.cv || null;
+  docsList = Array.isArray(profile.docs) ? profile.docs : [];
+  lettersList = Array.isArray(profile.letters) ? profile.letters : [];
   updateCvStatus();
+  renderFileList(els.docsList, docsList);
+  renderFileList(els.lettersList, lettersList);
 }
 
 function showDraft(profile) {
@@ -115,24 +143,8 @@ els.cvFile.addEventListener('change', async () => {
 
   els.cvStatus.textContent = `Reading ${file.name}…`;
   try {
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
-
-    let text;
-    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
-      text = await extractPdfText(dataUrl);
-    } else {
-      text = atob(dataUrl.split(',')[1] || '');
-    }
-
-    if (!text || !text.trim()) {
-      throw new Error('No text could be extracted (scanned PDF?)');
-    }
-    cvData = { kind: 'text', name: file.name, text: text.trim() };
+    const text = await fileToText(file);
+    cvData = { kind: 'text', name: file.name, text };
   } catch (err) {
     cvData = null;
     els.cvStatus.textContent = `Error: ${err.message || err}`;
@@ -149,6 +161,53 @@ function updateCvStatus() {
     : 'No file selected.';
 }
 
+// ---------- Multi-file lists (experience docs / past cover letters) ----------
+
+function renderFileList(container, list) {
+  container.innerHTML = '';
+  list.forEach((item, i) => {
+    const row = document.createElement('div');
+    row.className = 'file-item';
+    const label = document.createElement('span');
+    label.textContent = `${item.name} — ${Math.round(item.text.length / 1024)} KB`;
+    const remove = document.createElement('button');
+    remove.className = 'link file-remove';
+    remove.textContent = '✕';
+    remove.title = 'Remove';
+    remove.addEventListener('click', () => {
+      list.splice(i, 1);
+      renderFileList(container, list);
+    });
+    row.append(label, remove);
+    container.appendChild(row);
+  });
+}
+
+async function ingestFiles(input, list, container) {
+  const errors = [];
+  for (const file of input.files) {
+    try {
+      const text = await fileToText(file);
+      list.push({ name: file.name, text });
+    } catch (err) {
+      errors.push(`${file.name}: ${err.message || err}`);
+    }
+  }
+  input.value = '';  // allow re-selecting the same file later
+  renderFileList(container, list);
+  for (const msg of errors) {
+    const row = document.createElement('div');
+    row.className = 'file-item error';
+    row.textContent = msg;
+    container.appendChild(row);
+  }
+}
+
+els.docsFile.addEventListener('change', () =>
+  ingestFiles(els.docsFile, docsList, els.docsList));
+els.lettersFile.addEventListener('change', () =>
+  ingestFiles(els.lettersFile, lettersList, els.lettersList));
+
 els.saveBtn.addEventListener('click', async () => {
   const apiKey = els.apiKey.value.trim();
   if (!apiKey) {
@@ -161,9 +220,9 @@ els.saveBtn.addEventListener('click', async () => {
     apiKey,
     model: els.model.value.trim() || 'openrouter/free',
     cv: cvData,
-    about: els.about.value.trim(),
-    projects: els.projects.value.trim(),
-    extras: els.extras.value.trim(),
+    docs: docsList,
+    letters: lettersList,
+    personalization: els.personalization.value.trim(),
   };
 
   await chrome.storage.local.set({ profile });

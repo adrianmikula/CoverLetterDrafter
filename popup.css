@@ -64,6 +64,18 @@ input:focus, textarea:focus {
 
 input[type="file"] { font-size: 11px; width: 100%; }
 
+.file-list { margin: 4px 0 2px; }
+.file-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: #444;
+  padding: 2px 0;
+}
+.file-item.error { color: #dc2626; }
+.file-remove { padding: 0 4px; font-size: 12px; }
+
 button {
   font: inherit;
   font-size: 12px;

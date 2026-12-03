@@ -185,15 +185,28 @@ function buildMessages(profile, job, feedback, currentLetter) {
   if (profile.cv && profile.cv.text) {
     ctx.push(`## CV / Resume (${profile.cv.name || 'uploaded file'})\n${profile.cv.text}`);
   }
-  if (profile.about) ctx.push(`## About the candidate\n${profile.about}`);
-  if (profile.projects) ctx.push(`## Key projects & examples of work\n${profile.projects}`);
-  if (profile.extras) ctx.push(`## Additional context\n${profile.extras}`);
+  if (Array.isArray(profile.docs) && profile.docs.length) {
+    const docs = profile.docs
+      .map((d) => `### ${d.name}\n${d.text}`)
+      .join('\n\n');
+    ctx.push(`## Experience, projects & examples of work\n${docs}`);
+  }
+  if (Array.isArray(profile.letters) && profile.letters.length) {
+    const letters = profile.letters
+      .map((d) => `### ${d.name}\n${d.text}`)
+      .join('\n\n');
+    ctx.push(`## Past cover letters (writing-style examples)\n${letters}`);
+  }
+  if (profile.personalization) {
+    ctx.push(`## Personalisation notes\n${profile.personalization}`);
+  }
 
   const userContent = [
     `Write a cover letter for the following job posting. ` +
     `Use ONLY facts present in the candidate context — never invent experience, metrics, or credentials. ` +
     `Tailor the letter to the specific role: mirror its language, address its requirements, and pick the most relevant experience/projects. ` +
     `Keep it to 3-4 short paragraphs (under ~350 words), professional but warm, first person. ` +
+    `If past cover letters are provided, use them only as style and structure references — never copy their wording or reuse their content. ` +
     `Do not include a date, a subject line, or placeholders like [Your Name]. ` +
     `Output ONLY the cover letter text — no preamble, no commentary, no markdown headers.`,
     `## Candidate context\n${ctx.join('\n\n') || '(no context provided)'}`,

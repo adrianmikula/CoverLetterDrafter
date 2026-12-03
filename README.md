@@ -6,9 +6,11 @@ cover letters from the job posting on the current page.
 ## How it works
 
 1. **Setup (first run):** enter an OpenRouter API key, pick a (free) model,
-   upload your CV (PDF/TXT/MD), and paste in your experience, key projects,
-   and other context. Stored in `chrome.storage.local` — never leaves your
-   browser except to OpenRouter.
+   upload your CV (PDF/TXT/MD), add experience/project documents and past
+   cover letters (PDF/TXT/MD, multiple files — cover letters are used as
+   writing-style examples), and optionally add personalisation notes.
+   Everything is parsed locally and stored in `chrome.storage.local` —
+   never leaves your browser except to OpenRouter.
 2. **Draft:** on any job posting page, click the extension icon (opens the
    side panel) and hit "Draft cover letter". A content script extracts the
    page text, sends it plus your profile to OpenRouter, and shows the
