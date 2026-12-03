@@ -63,16 +63,20 @@
         <textarea id="paste-job" rows="8" placeholder="Paste the job posting text here…"></textarea>
       </details>
 
+      <div id="spinner" class="spinner hidden" title="Generating…"></div>
       <div id="draft-output" class="output hidden"></div>
       <p id="draft-error" class="error hidden"></p>
 
-      <label for="feedback">Feedback (optional — e.g. "shorter", "more emphasis on leadership")</label>
-      <textarea id="feedback" rows="2" placeholder="Type feedback to revise the letter…"></textarea>
+      <div id="feedback-wrap" class="hidden">
+        <label for="feedback">Feedback (optional — e.g. "shorter", "more emphasis on leadership")</label>
+        <textarea id="feedback" rows="2" placeholder="Type feedback to revise the letter…"></textarea>
+      </div>
 
       <div class="actions">
         <button id="generate-btn" class="primary">Draft cover letter</button>
         <button id="copy-btn" class="hidden">Copy</button>
         <button id="download-btn" class="hidden">Download .txt</button>
+        <button id="clear-btn" title="Clear current job and start a new one">Clear</button>
       </div>
     </section>
 

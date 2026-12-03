@@ -20,7 +20,10 @@ const els = {
   pasteJob: $('paste-job'),
   output: $('draft-output'),
   error: $('draft-error'),
+  spinner: $('spinner'),
+  feedbackWrap: $('feedback-wrap'),
   feedback: $('feedback'),
+  clearBtn: $('clear-btn'),
   generateBtn: $('generate-btn'),
   copyBtn: $('copy-btn'),
   downloadBtn: $('download-btn'),
@@ -107,7 +110,26 @@ function showSetup(profile = {}) {
 function showDraft(profile) {
   els.setupView.classList.add('hidden');
   els.draftView.classList.remove('hidden');
+  resetDraftState();
   refreshQuota();
+}
+
+function resetDraftState() {
+  currentLetter = '';
+  lastJob = null;
+  els.output.textContent = '';
+  els.output.classList.add('hidden');
+  els.error.textContent = '';
+  els.error.classList.add('hidden');
+  els.spinner.classList.add('hidden');
+  els.feedback.value = '';
+  els.feedbackWrap.classList.add('hidden');
+  els.pasteJob.value = '';
+  els.copyBtn.classList.add('hidden');
+  els.downloadBtn.classList.add('hidden');
+  els.generateBtn.textContent = 'Draft cover letter';
+  els.generateBtn.disabled = false;
+  els.pageInfo.textContent = 'Ready.';
 }
 
 async function refreshQuota() {
@@ -259,10 +281,13 @@ els.downloadBtn.addEventListener('click', () => {
   URL.revokeObjectURL(url);
 });
 
+els.clearBtn.addEventListener('click', resetDraftState);
+
 async function generate() {
   clearError();
   els.generateBtn.disabled = true;
   els.generateBtn.textContent = 'Working…';
+  els.spinner.classList.remove('hidden');
 
   try {
     // 1. Grab job description — from the pasted textarea if provided,
@@ -306,6 +331,7 @@ async function generate() {
     currentLetter = genResp.letter;
     els.output.textContent = currentLetter;
     els.output.classList.remove('hidden');
+    els.feedbackWrap.classList.remove('hidden');
     els.copyBtn.classList.remove('hidden');
     els.downloadBtn.classList.remove('hidden');
     els.generateBtn.textContent = 'Regenerate';
@@ -318,6 +344,7 @@ async function generate() {
     els.pageInfo.textContent = 'Ready.';
     els.generateBtn.textContent = currentLetter ? 'Regenerate' : 'Draft cover letter';
   } finally {
+    els.spinner.classList.add('hidden');
     els.generateBtn.disabled = false;
   }
 }
