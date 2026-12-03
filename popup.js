@@ -381,18 +381,28 @@ async function generate() {
 }
 
 async function runGapAnalysis() {
-  els.gapAnalysis.classList.add('hidden');
   els.gapList.innerHTML = '';
+  const pending = document.createElement('li');
+  pending.className = 'gap-item';
+  pending.innerHTML = '<span class="gap-spinner"></span><span class="gap-detail">Analyzing gaps…</span>';
+  els.gapList.appendChild(pending);
+  els.gapAnalysis.classList.remove('hidden');
+
   try {
     const resp = await withTimeout(
       chrome.runtime.sendMessage({ type: 'analyzeGaps', job: lastJob, letter: currentLetter }),
       150000,
       'Timed out waiting for gap analysis.'
     );
-    if (!resp || !resp.ok || !Array.isArray(resp.gaps)) return;
+    if (!resp || !resp.ok || !Array.isArray(resp.gaps)) {
+      els.gapAnalysis.classList.add('hidden');
+      return;
+    }
+    els.gapList.innerHTML = '';
     renderGaps(resp.gaps);
   } catch (_) {
-    // Gap analysis is best-effort — the letter is already usable.
+    // Gap analysis is best-effort — hide on failure.
+    els.gapAnalysis.classList.add('hidden');
   }
 }
 
