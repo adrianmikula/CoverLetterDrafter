@@ -487,6 +487,7 @@ async function generate() {
     const pasted = els.pasteJob.value.trim();
 
     if (pasted) {
+      restoredJob = null;  // pasting a new job overrides any restored history entry
       lastJob = {
         title: pasted.replace(/\s+/g, ' ').slice(0, 80) || 'Pasted job description',
         url: (tab && tab.url) || 'pasted',
