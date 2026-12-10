@@ -37,6 +37,10 @@ const els = {
   generateBtn: $('generate-btn'),
   copyBtn: $('copy-btn'),
   downloadBtn: $('download-btn'),
+  historyBtn: $('history-btn'),
+  historyPanel: $('history-panel'),
+  historyList: $('history-list'),
+  historyClose: $('history-close'),
 };
 
 let cvData = null;        // { kind: 'text', name, text }
@@ -44,9 +48,13 @@ let docsList = [];        // [{ name, text }] — experience/projects/examples
 let lettersList = [];     // [{ name, text }] — past cover letters (style examples)
 let currentLetter = '';
 let lastJob = null;
+let restoredJob = null;  // job loaded from history — reused by generate() until Clear
 let cvMarkdown = '';   // tailored Markdown CV recommended by CV-fit analysis
 let currentStyle = '';   // tone/style preference (lives in setup view)
 let pdfjsLib = null;
+
+const HISTORY_KEY = 'history';
+const HISTORY_LIMIT = 50;
 
 async function getPdfjs() {
   if (!pdfjsLib) {
@@ -131,6 +139,7 @@ function showDraft(profile) {
 function resetDraftState() {
   currentLetter = '';
   lastJob = null;
+  restoredJob = null;
   els.output.textContent = '';
   els.output.classList.add('hidden');
   els.error.textContent = '';
@@ -306,6 +315,154 @@ els.downloadBtn.addEventListener('click', () => {
 
 els.clearBtn.addEventListener('click', resetDraftState);
 
+// ---------- Generation history ----------
+
+els.historyBtn.addEventListener('click', async () => {
+  els.historyPanel.classList.toggle('hidden');
+  if (!els.historyPanel.classList.contains('hidden')) {
+    await renderHistory();
+  }
+});
+els.historyClose.addEventListener('click', () => {
+  els.historyPanel.classList.add('hidden');
+});
+
+// One entry per job: key = job URL + normalized title.
+function historyKey(job) {
+  const title = (job.title || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return `${job.url || ''}|${title}`;
+}
+
+async function loadHistory() {
+  const data = await chrome.storage.local.get(HISTORY_KEY);
+  return Array.isArray(data[HISTORY_KEY]) ? data[HISTORY_KEY] : [];
+}
+
+// Upsert the current generation under its job key and cap the list.
+// Pass { letter, cv } to update only those fields; omit to just touch updatedAt.
+async function saveHistoryEntry({ letter, cv } = {}) {
+  if (!lastJob) return;
+  const history = await loadHistory();
+  const key = historyKey(lastJob);
+  const now = Date.now();
+  let entry = history.find((e) => e.key === key);
+  if (!entry) {
+    entry = {
+      key,
+      title: lastJob.title,
+      url: lastJob.url,
+      createdAt: now,
+      job: {
+        title: lastJob.title,
+        url: lastJob.url,
+        text: lastJob.text,
+        truncated: lastJob.truncated,
+        source: lastJob.source,
+      },
+    };
+    history.push(entry);
+  }
+  entry.updatedAt = now;
+  if (letter !== undefined) entry.letter = letter;
+  if (cv !== undefined) entry.cv = cv;
+  history.sort((a, b) => b.updatedAt - a.updatedAt);
+  const trimmed = history.slice(0, HISTORY_LIMIT);
+  await chrome.storage.local.set({ [HISTORY_KEY]: trimmed });
+}
+
+function formatHistoryDate(ts) {
+  try {
+    return new Date(ts).toLocaleString(undefined, {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    });
+  } catch (_) {
+    return '';
+  }
+}
+
+async function renderHistory() {
+  els.historyList.innerHTML = '';
+  const history = await loadHistory();
+  if (!history.length) {
+    const empty = document.createElement('div');
+    empty.className = 'history-empty';
+    empty.textContent = 'No saved generations yet — draft a letter first.';
+    els.historyList.appendChild(empty);
+    return;
+  }
+  for (const entry of history) {
+    const btn = document.createElement('button');
+    btn.className = 'history-item';
+    btn.type = 'button';
+
+    const main = document.createElement('span');
+    main.className = 'history-item-main';
+    const title = document.createElement('span');
+    title.className = 'history-item-title';
+    title.textContent = entry.title || entry.url || 'Untitled job';
+    const meta = document.createElement('span');
+    meta.className = 'history-item-meta';
+    meta.textContent = formatHistoryDate(entry.updatedAt || entry.createdAt);
+    main.append(title, meta);
+
+    const badges = document.createElement('span');
+    badges.className = 'history-item-badges';
+    if (entry.letter) {
+      const b = document.createElement('span');
+      b.className = 'history-badge';
+      b.textContent = 'letter';
+      badges.appendChild(b);
+    }
+    if (entry.cv) {
+      const b = document.createElement('span');
+      b.className = 'history-badge';
+      b.textContent = 'CV';
+      badges.appendChild(b);
+    }
+
+    btn.append(main, badges);
+    btn.addEventListener('click', () => restoreHistoryEntry(entry));
+    els.historyList.appendChild(btn);
+  }
+}
+
+function restoreHistoryEntry(entry) {
+  // Restore the job description so Regenerate / analyses keep working.
+  // restoredJob makes generate() reuse this job (same history key) instead
+  // of re-extracting whatever tab happens to be active.
+  restoredJob = entry.job ? { ...entry.job } : null;
+  lastJob = restoredJob ? { ...restoredJob } : null;
+
+  currentLetter = entry.letter || '';
+  els.output.textContent = currentLetter;
+  els.output.classList.toggle('hidden', !currentLetter);
+  els.copyBtn.classList.toggle('hidden', !currentLetter);
+  els.downloadBtn.classList.toggle('hidden', !currentLetter);
+  els.generateBtn.textContent = currentLetter ? 'Regenerate' : 'Draft cover letter';
+  els.generateBtn.disabled = false;
+  els.pageInfo.textContent = lastJob
+    ? `Loaded: ${String(lastJob.title || '').slice(0, 80)}`
+    : 'Loaded from history.';
+  els.error.textContent = '';
+  els.error.classList.add('hidden');
+  els.feedback.value = '';
+  els.feedbackWrap.classList.toggle('hidden', !currentLetter);
+
+  // Restore the tailored CV markdown if one was saved.
+  cvMarkdown = entry.cv || '';
+  els.cvFitMarkdown.value = cvMarkdown;
+  els.cvFitResult.classList.toggle('hidden', !cvMarkdown);
+  els.cvFit.classList.toggle('hidden', !cvMarkdown);
+  els.cvFitVerdict.textContent = '';
+  els.cvFitIssues.innerHTML = '';
+
+  // Gap analysis is not persisted — clear it.
+  els.gapAnalysis.classList.add('hidden');
+  els.gapList.innerHTML = '';
+
+  els.historyPanel.classList.add('hidden');
+}
+
 // Persist tone/style preference whenever it changes.
 els.style.addEventListener('change', async () => {
   currentStyle = els.style.value.trim();
@@ -330,6 +487,7 @@ async function generate() {
     const pasted = els.pasteJob.value.trim();
 
     if (pasted) {
+      restoredJob = null;  // pasting a new job overrides any restored history entry
       lastJob = {
         title: pasted.replace(/\s+/g, ' ').slice(0, 80) || 'Pasted job description',
         url: (tab && tab.url) || 'pasted',
@@ -338,6 +496,10 @@ async function generate() {
         source: 'pasted',
       };
       els.pageInfo.textContent = 'Using pasted job description — generating…';
+    } else if (restoredJob) {
+      // Reuse the job loaded from history so regenerating updates the same entry.
+      lastJob = restoredJob;
+      els.pageInfo.textContent = 'Using job from history — generating…';
     } else {
       if (!tab) throw new Error('No active tab found.');
       const jobResp = await withTimeout(
@@ -380,6 +542,9 @@ async function generate() {
     els.pageInfo.textContent = lastJob.source === 'pasted'
       ? 'Using pasted job description'
       : `Page: ${lastJob.title.slice(0, 80)}`;
+
+    // Persist the generation to history (one entry per job).
+    saveHistoryEntry({ letter: currentLetter }).catch(() => {});
 
     // 3. Second LLM passes — gap analysis + CV fit (non-blocking for the letter itself).
     runGapAnalysis();
@@ -502,6 +667,8 @@ function renderCvFit(resp) {
     cvMarkdown = resp.markdown;
     els.cvFitMarkdown.value = cvMarkdown;
     els.cvFitResult.classList.remove('hidden');
+    // Persist the tailored CV alongside the letter in history.
+    saveHistoryEntry({ cv: cvMarkdown }).catch(() => {});
   }
   els.cvFit.classList.remove('hidden');
 }

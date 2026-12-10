@@ -55,8 +55,19 @@
     <section id="draft-view" class="view hidden">
       <header>
         <h1>Cover Letter</h1>
-        <button id="edit-profile" class="link" title="Edit profile">⚙</button>
+        <div class="header-actions">
+          <button id="history-btn" class="link" title="Generation history">🕘</button>
+          <button id="edit-profile" class="link" title="Edit profile">⚙</button>
+        </div>
       </header>
+
+      <div id="history-panel" class="history-panel hidden">
+        <div class="history-header">
+          <span class="gap-title">History</span>
+          <button id="history-close" class="link" title="Close">✕</button>
+        </div>
+        <div id="history-list"></div>
+      </div>
 
       <p class="hint" id="page-info">Reading page…</p>
       <p class="hint" id="quota-info"></p>
