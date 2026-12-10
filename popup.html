@@ -75,6 +75,20 @@
         <ul id="gap-list"></ul>
       </div>
 
+      <div id="cv-fit" class="cv-fit hidden">
+        <div class="gap-title">CV fit</div>
+        <div id="cv-fit-verdict" class="cv-fit-verdict"></div>
+        <ul id="cv-fit-issues"></ul>
+        <div id="cv-fit-result" class="hidden">
+          <p class="hint">Recommended tailored CV (Markdown — paste into Word to make a PDF):</p>
+          <textarea id="cv-fit-markdown" class="cv-fit-markdown" readonly rows="12"></textarea>
+          <div class="cv-fit-actions">
+            <button id="cv-fit-copy">Copy</button>
+            <button id="cv-fit-download">Download .md</button>
+          </div>
+        </div>
+      </div>
+
       <div id="feedback-wrap" class="hidden">
         <label for="feedback">Feedback (optional — e.g. "shorter", "more emphasis on leadership")</label>
         <textarea id="feedback" rows="2" placeholder="Type feedback to revise the letter…"></textarea>

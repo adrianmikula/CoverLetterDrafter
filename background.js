@@ -23,6 +23,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     });
     return true;
   }
+  if (msg.type === 'analyzeCv') {
+    handleAnalyzeCv(msg).then(sendResponse).catch((err) => {
+      sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
+    });
+    return true;
+  }
   if (msg.type === 'getQuota') {
     handleGetQuota().then(sendResponse).catch((err) => {
       sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -220,6 +226,152 @@ async function handleAnalyzeGaps({ job, letter }) {
   return { ok: true, gaps: parsed };
 }
 
+// Second LLM pass (x2): assess whether the uploaded CV is focused enough on
+// the job, and if not, rewrite it as a tailored Markdown CV.
+async function handleAnalyzeCv({ job }) {
+  const { profile } = await chrome.storage.local.get('profile');
+  if (!profile || !profile.cv || !profile.cv.text) {
+    return { ok: true, skipped: true };
+  }
+  if (!profile.apiKey) {
+    return { ok: false, error: 'No API key configured.' };
+  }
+
+  const assessmentResult = await openRouterChat(
+    profile,
+    buildCvAssessmentMessages(profile, job),
+    0.2
+  );
+  if (!assessmentResult.ok) return assessmentResult;
+
+  const assessment = parseCvAssessmentJson(assessmentResult.content);
+  if (!assessment) {
+    return { ok: false, error: 'Could not parse the CV assessment response.' };
+  }
+  if (!assessment.needsImprovement) {
+    return {
+      ok: true,
+      needsImprovement: false,
+      summary: assessment.summary,
+      issues: assessment.issues,
+    };
+  }
+
+  const rewriteResult = await openRouterChat(
+    profile,
+    buildCvRewriteMessages(profile, job, assessment),
+    0.3
+  );
+  if (!rewriteResult.ok) {
+    // Keep the assessment — the rewrite is best-effort on top of it.
+    return {
+      ok: true,
+      needsImprovement: true,
+      summary: assessment.summary,
+      issues: assessment.issues,
+      markdown: null,
+      rewriteError: rewriteResult.error,
+    };
+  }
+
+  let markdown = (rewriteResult.content || '').trim();
+  // Strip markdown code fences if the model wrapped the CV in them.
+  markdown = markdown.replace(/^```(?:markdown|md)?\s*/i, '').replace(/\s*```$/, '').trim();
+
+  return {
+    ok: true,
+    needsImprovement: true,
+    summary: assessment.summary,
+    issues: assessment.issues,
+    markdown: markdown || null,
+  };
+}
+
+function jobSectionFor(job) {
+  return job.source === 'pasted'
+    ? `## Job description (pasted by user)\nTitle: ${job.title}\n\n${job.text}`
+    : `## Job posting (from ${job.url})\nTitle: ${job.title}\n\n${job.text}`;
+}
+
+function buildCvAssessmentMessages(profile, job) {
+  const cv = profile.cv;
+  return [
+    {
+      role: 'system',
+      content: 'You are a blunt but constructive career coach and CV editor. You audit CVs against job descriptions and judge whether they are focused enough on the role. You output ONLY valid JSON.',
+    },
+    {
+      role: 'user',
+      content: [
+        `Assess whether this CV is well-tailored to the job description.`,
+        `Judge two things: (1) does the CV foreground the job's key requirements — relevant experience, skills, and keywords prominent and easy to find — and (2) does it contain irrelevant noise: unfocused content, outdated or unrelated roles, filler, or excessive detail that buries the relevant parts?`,
+        `needsImprovement should be true when the CV would benefit from reordering, trimming, or re-emphasising existing content for this specific job. It should be false when the CV is already focused and relevant.`,
+        `Return ONLY a JSON object, no markdown fences, no commentary:`,
+        `{"needsImprovement":bool,"summary":"one or two sentence verdict","issues":[{"area":"short label, e.g. 'Buried Kubernetes experience'","detail":"one sentence"}]}`,
+        `Max 6 issues, most important first. If needsImprovement is false, issues may be empty.`,
+        `## CV / Resume (${cv.name || 'uploaded file'})\n${cv.text}`,
+        jobSectionFor(job),
+      ].join('\n\n'),
+    },
+  ];
+}
+
+function buildCvRewriteMessages(profile, job, assessment) {
+  const cv = profile.cv;
+  const notes = [
+    assessment.summary ? `Verdict: ${assessment.summary}` : null,
+    ...(assessment.issues || []).map((i) => `- ${i.area}: ${i.detail}`),
+  ].filter(Boolean).join('\n');
+
+  return [
+    {
+      role: 'system',
+      content: 'You are an expert CV editor. You rewrite CVs as truthful, focused Markdown documents tailored to a specific job. You NEVER fabricate facts.',
+    },
+    {
+      role: 'user',
+      content: [
+        `Rewrite the following CV as a tailored Markdown CV for this job description.`,
+        `STRICT RULES — never break these:`,
+        `- Use ONLY facts already present in the CV: reorder sections, select the most relevant experience, rephrase, and emphasise. NEVER invent experience, employers, dates, degrees, skills, projects, or metrics.`,
+        `- Mirror the job's keywords and phrasing ONLY where the CV already supports them truthfully.`,
+        `- Preserve the candidate's name, contact details, and education basics exactly.`,
+        `- If a job requirement is not supported by the CV, leave it out — do not fabricate to cover it.`,
+        `- Target roughly one page: most relevant experience first, concise bullet points with strong action verbs, no filler.`,
+        `Output ONLY the Markdown CV — no preamble, no commentary, no code fences.`,
+        jobSectionFor(job),
+        `## Assessment notes (what to fix)\n${notes || '(none)'}`,
+        `## Original CV\n${cv.text}`,
+      ].join('\n\n'),
+    },
+  ];
+}
+
+function parseCvAssessmentJson(content) {
+  if (!content) return null;
+  let text = content.trim();
+  // Strip markdown code fences if the model added them.
+  text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  try {
+    const obj = JSON.parse(text);
+    if (!obj || typeof obj !== 'object') return null;
+    const issues = Array.isArray(obj.issues) ? obj.issues : [];
+    return {
+      needsImprovement: obj.needsImprovement === true,
+      summary: typeof obj.summary === 'string' ? obj.summary : '',
+      issues: issues
+        .filter((i) => i && typeof i.area === 'string')
+        .slice(0, 6)
+        .map((i) => ({
+          area: i.area,
+          detail: typeof i.detail === 'string' ? i.detail : '',
+        })),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 function parseGapsJson(content) {
   if (!content) return null;
   let text = content.trim();
@@ -374,5 +526,10 @@ if (typeof module !== 'undefined' && module.exports) {
     openRouterChat,
     handleGenerate,
     handleAnalyzeGaps,
+    handleAnalyzeCv,
+    buildCvAssessmentMessages,
+    buildCvRewriteMessages,
+    parseCvAssessmentJson,
+    jobSectionFor,
   };
 }
