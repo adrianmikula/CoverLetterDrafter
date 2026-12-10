@@ -23,6 +23,13 @@ const els = {
   spinner: $('spinner'),
   gapAnalysis: $('gap-analysis'),
   gapList: $('gap-list'),
+  cvFit: $('cv-fit'),
+  cvFitVerdict: $('cv-fit-verdict'),
+  cvFitIssues: $('cv-fit-issues'),
+  cvFitResult: $('cv-fit-result'),
+  cvFitMarkdown: $('cv-fit-markdown'),
+  cvFitCopyBtn: $('cv-fit-copy'),
+  cvFitDownloadBtn: $('cv-fit-download'),
   feedbackWrap: $('feedback-wrap'),
   feedback: $('feedback'),
   style: $('style'),
@@ -37,6 +44,7 @@ let docsList = [];        // [{ name, text }] — experience/projects/examples
 let lettersList = [];     // [{ name, text }] — past cover letters (style examples)
 let currentLetter = '';
 let lastJob = null;
+let cvMarkdown = '';   // tailored Markdown CV recommended by CV-fit analysis
 let currentStyle = '';   // tone/style preference (lives in setup view)
 let pdfjsLib = null;
 
@@ -132,6 +140,12 @@ function resetDraftState() {
   els.feedbackWrap.classList.add('hidden');
   els.gapAnalysis.classList.add('hidden');
   els.gapList.innerHTML = '';
+  els.cvFit.classList.add('hidden');
+  els.cvFitVerdict.textContent = '';
+  els.cvFitIssues.innerHTML = '';
+  els.cvFitResult.classList.add('hidden');
+  els.cvFitMarkdown.value = '';
+  cvMarkdown = '';
   els.pasteJob.value = '';
   els.copyBtn.classList.add('hidden');
   els.downloadBtn.classList.add('hidden');
@@ -367,8 +381,9 @@ async function generate() {
       ? 'Using pasted job description'
       : `Page: ${lastJob.title.slice(0, 80)}`;
 
-    // 3. Second LLM pass — gap analysis (non-blocking for the letter itself).
+    // 3. Second LLM passes — gap analysis + CV fit (non-blocking for the letter itself).
     runGapAnalysis();
+    runCvFit();
   } catch (err) {
     const retry = err.retryAfter ? ` (retry in ~${err.retryAfter}s)` : '';
     showError((err.message || String(err)) + retry);
@@ -435,6 +450,78 @@ function renderGaps(gaps) {
   }
   els.gapAnalysis.classList.remove('hidden');
 }
+
+async function runCvFit() {
+  els.cvFitVerdict.textContent = '';
+  els.cvFitIssues.innerHTML = '';
+  els.cvFitResult.classList.add('hidden');
+  els.cvFitMarkdown.value = '';
+  cvMarkdown = '';
+
+  try {
+    const resp = await withTimeout(
+      chrome.runtime.sendMessage({ type: 'analyzeCv', job: lastJob }),
+      240000,
+      'Timed out waiting for CV fit analysis.'
+    );
+    if (!resp || !resp.ok || resp.skipped) {
+      els.cvFit.classList.add('hidden');
+      return;
+    }
+    renderCvFit(resp);
+  } catch (_) {
+    // CV fit analysis is best-effort — hide on failure.
+    els.cvFit.classList.add('hidden');
+  }
+}
+
+function renderCvFit(resp) {
+  els.cvFitVerdict.textContent = resp.summary || (resp.needsImprovement
+    ? 'Your CV could be better focused on this job.'
+    : 'Your CV looks well-focused on this job.');
+
+  if (Array.isArray(resp.issues) && resp.issues.length) {
+    for (const issue of resp.issues) {
+      const li = document.createElement('li');
+      li.className = 'cv-fit-issue';
+      const area = document.createElement('span');
+      area.className = 'cv-fit-area';
+      area.textContent = issue.area;
+      li.appendChild(area);
+      if (issue.detail) {
+        const detail = document.createElement('span');
+        detail.className = 'cv-fit-detail';
+        detail.textContent = ` — ${issue.detail}`;
+        li.appendChild(detail);
+      }
+      els.cvFitIssues.appendChild(li);
+    }
+  }
+
+  if (resp.needsImprovement && resp.markdown) {
+    cvMarkdown = resp.markdown;
+    els.cvFitMarkdown.value = cvMarkdown;
+    els.cvFitResult.classList.remove('hidden');
+  }
+  els.cvFit.classList.remove('hidden');
+}
+
+els.cvFitCopyBtn.addEventListener('click', () => {
+  navigator.clipboard.writeText(cvMarkdown).then(() => {
+    els.cvFitCopyBtn.textContent = 'Copied!';
+    setTimeout(() => { els.cvFitCopyBtn.textContent = 'Copy'; }, 1500);
+  });
+});
+
+els.cvFitDownloadBtn.addEventListener('click', () => {
+  const blob = new Blob([cvMarkdown], { type: 'text/markdown' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'cv-tailored.md';
+  a.click();
+  URL.revokeObjectURL(url);
+});
 
 function withTimeout(promise, ms, message) {
   return Promise.race([

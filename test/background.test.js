@@ -52,6 +52,10 @@ const {
   openRouterChat,
   handleGenerate,
   handleAnalyzeGaps,
+  handleAnalyzeCv,
+  buildCvAssessmentMessages,
+  buildCvRewriteMessages,
+  parseCvAssessmentJson,
 } = bg;
 
 // ---- fetch helpers ----
@@ -520,6 +524,203 @@ test('handleAnalyzeGaps returns error when no API key', async () => {
     throw new Error('should not be called');
   });
   const result = await handleAnalyzeGaps({ job: URL_JOB, letter: 'letter' });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /No API key configured/);
+});
+
+// ---- parseCvAssessmentJson ----
+
+test('parseCvAssessmentJson parses plain JSON object', () => {
+  const raw = JSON.stringify({
+    needsImprovement: true,
+    summary: 'CV buries relevant Go experience.',
+    issues: [{ area: 'Noise', detail: 'Too many unrelated roles.' }],
+  });
+  assert.deepEqual(parseCvAssessmentJson(raw), {
+    needsImprovement: true,
+    summary: 'CV buries relevant Go experience.',
+    issues: [{ area: 'Noise', detail: 'Too many unrelated roles.' }],
+  });
+});
+
+test('parseCvAssessmentJson strips ```json fences', () => {
+  const raw = '```json\n{"needsImprovement":false,"summary":"Fine.","issues":[]}\n```';
+  const parsed = parseCvAssessmentJson(raw);
+  assert.equal(parsed.needsImprovement, false);
+  assert.equal(parsed.summary, 'Fine.');
+  assert.deepEqual(parsed.issues, []);
+});
+
+test('parseCvAssessmentJson returns null for malformed JSON', () => {
+  assert.equal(parseCvAssessmentJson('not json at all'), null);
+  assert.equal(parseCvAssessmentJson('{"needsImprovement":'), null);
+});
+
+test('parseCvAssessmentJson returns null for empty/non-object input', () => {
+  assert.equal(parseCvAssessmentJson(''), null);
+  assert.equal(parseCvAssessmentJson(null), null);
+  assert.equal(parseCvAssessmentJson('"just a string"'), null);
+  assert.equal(parseCvAssessmentJson('42'), null);
+});
+
+test('parseCvAssessmentJson coerces non-boolean needsImprovement to false', () => {
+  const parsed = parseCvAssessmentJson('{"needsImprovement":"yes","summary":"s"}');
+  assert.equal(parsed.needsImprovement, false);
+});
+
+test('parseCvAssessmentJson filters bad issues and caps at 6', () => {
+  const issues = Array.from({ length: 9 }, (_, i) => ({ area: `a${i}`, detail: 'd' }));
+  issues.push(null, { detail: 'no area' }, 'junk');
+  const parsed = parseCvAssessmentJson(
+    JSON.stringify({ needsImprovement: true, issues })
+  );
+  assert.equal(parsed.issues.length, 6);
+  assert.equal(parsed.issues[0].area, 'a0');
+  assert.equal(parsed.issues[5].area, 'a5');
+});
+
+// ---- buildCvAssessmentMessages ----
+
+test('buildCvAssessmentMessages returns system+user with CV and job', () => {
+  const messages = buildCvAssessmentMessages(TEST_PROFILE, URL_JOB);
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].role, 'system');
+  assert.equal(messages[1].role, 'user');
+  const content = messages[1].content;
+  assert.match(content, /## CV \/ Resume \(cv\.txt\)/);
+  assert.match(content, /Jane Doe — Senior Engineer/);
+  assert.match(content, /## Job posting \(from https:\/\/example\.com\/jobs\/123\)/);
+  assert.match(content, /needsImprovement/);
+});
+
+test('buildCvAssessmentMessages labels pasted job source', () => {
+  const messages = buildCvAssessmentMessages(TEST_PROFILE, PASTED_JOB);
+  assert.match(messages[1].content, /## Job description \(pasted by user\)/);
+});
+
+// ---- buildCvRewriteMessages ----
+
+test('buildCvRewriteMessages includes no-fabrication rules and sources', () => {
+  const assessment = {
+    needsImprovement: true,
+    summary: 'Too noisy.',
+    issues: [{ area: 'Noise', detail: 'Trim unrelated roles.' }],
+  };
+  const messages = buildCvRewriteMessages(TEST_PROFILE, URL_JOB, assessment);
+  assert.equal(messages.length, 2);
+  const content = messages[1].content;
+  assert.match(content, /NEVER invent experience, employers, dates, degrees, skills, projects, or metrics/);
+  assert.match(content, /Output ONLY the Markdown CV/);
+  assert.match(content, /## Assessment notes \(what to fix\)\nVerdict: Too noisy\.\n- Noise: Trim unrelated roles\./);
+  assert.match(content, /## Original CV\nJane Doe — Senior Engineer/);
+  assert.match(content, /## Job posting \(from/);
+});
+
+test('buildCvRewriteMessages tolerates empty assessment', () => {
+  const messages = buildCvRewriteMessages(TEST_PROFILE, URL_JOB, {
+    needsImprovement: true,
+    summary: '',
+    issues: [],
+  });
+  assert.match(messages[1].content, /## Assessment notes \(what to fix\)\n\(none\)/);
+});
+
+// ---- handleAnalyzeCv ----
+
+test('handleAnalyzeCv skips silently when no CV uploaded', async () => {
+  storedProfile = { apiKey: 'k', model: 'm' };
+  let fetchCalled = false;
+  setFetch(async () => {
+    fetchCalled = true;
+    return chatResponse('{}');
+  });
+  const result = await handleAnalyzeCv({ job: URL_JOB });
+  assert.deepEqual(result, { ok: true, skipped: true });
+  assert.equal(fetchCalled, false);
+});
+
+test('handleAnalyzeCv returns assessment without rewrite when CV fits', async () => {
+  let calls = 0;
+  setFetch(async () => {
+    calls++;
+    return chatResponse(JSON.stringify({
+      needsImprovement: false,
+      summary: 'Well focused.',
+      issues: [],
+    }));
+  });
+  const result = await handleAnalyzeCv({ job: URL_JOB });
+  assert.equal(calls, 1);
+  assert.deepEqual(result, {
+    ok: true,
+    needsImprovement: false,
+    summary: 'Well focused.',
+    issues: [],
+  });
+});
+
+test('handleAnalyzeCv returns tailored Markdown CV when flagged', async () => {
+  const responses = [
+    JSON.stringify({
+      needsImprovement: true,
+      summary: 'Buried relevant experience.',
+      issues: [{ area: 'Ordering', detail: 'Relevant roles are last.' }],
+    }),
+    '# Jane Doe\n\n## Experience\n- Led Go services at Acme',
+  ];
+  let calls = 0;
+  setFetch(async () => chatResponse(responses[calls++]));
+  const result = await handleAnalyzeCv({ job: URL_JOB });
+  assert.equal(calls, 2);
+  assert.equal(result.ok, true);
+  assert.equal(result.needsImprovement, true);
+  assert.equal(result.summary, 'Buried relevant experience.');
+  assert.equal(result.markdown, '# Jane Doe\n\n## Experience\n- Led Go services at Acme');
+});
+
+test('handleAnalyzeCv strips code fences around Markdown CV', async () => {
+  const responses = [
+    '{"needsImprovement":true,"summary":"s","issues":[]}',
+    '```markdown\n# CV\n```',
+  ];
+  let calls = 0;
+  setFetch(async () => chatResponse(responses[calls++]));
+  const result = await handleAnalyzeCv({ job: URL_JOB });
+  assert.equal(result.markdown, '# CV');
+});
+
+test('handleAnalyzeCv keeps assessment when rewrite call fails', async () => {
+  let calls = 0;
+  setFetch(async () => {
+    calls++;
+    if (calls === 1) {
+      return chatResponse(JSON.stringify({
+        needsImprovement: true, summary: 's', issues: [],
+      }));
+    }
+    return jsonResponse(429, { error: { code: 429, message: 'slow down' } });
+  });
+  const result = await handleAnalyzeCv({ job: URL_JOB });
+  assert.equal(calls, 2);
+  assert.equal(result.ok, true);
+  assert.equal(result.needsImprovement, true);
+  assert.equal(result.markdown, null);
+  assert.match(result.rewriteError, /Rate limited/);
+});
+
+test('handleAnalyzeCv returns error when assessment unparseable', async () => {
+  setFetch(async () => chatResponse('sorry, cannot help'));
+  const result = await handleAnalyzeCv({ job: URL_JOB });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Could not parse the CV assessment response/);
+});
+
+test('handleAnalyzeCv returns error when no API key but CV exists', async () => {
+  storedProfile = { cv: { name: 'cv.txt', text: 'Jane' } };
+  setFetch(async () => {
+    throw new Error('should not be called');
+  });
+  const result = await handleAnalyzeCv({ job: URL_JOB });
   assert.equal(result.ok, false);
   assert.match(result.error, /No API key configured/);
 });
