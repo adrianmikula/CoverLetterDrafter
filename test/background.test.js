@@ -50,6 +50,7 @@ const {
   openRouterError,
   extractMessageText,
   openRouterChat,
+  handleMatchCv,
   handleGenerate,
   handleAnalyzeGaps,
   handleAnalyzeCv,
@@ -651,12 +652,12 @@ test('handleAnalyzeCv returns assessment without rewrite when CV fits', async ()
   });
   const result = await handleAnalyzeCv({ job: URL_JOB });
   assert.equal(calls, 1);
-  assert.deepEqual(result, {
-    ok: true,
-    needsImprovement: false,
-    summary: 'Well focused.',
-    issues: [],
-  });
+  assert.equal(result.ok, true);
+  assert.equal(result.needsImprovement, false);
+  assert.equal(result.summary, 'Well focused.');
+  assert.deepEqual(result.issues, []);
+  assert.equal(result.selectedCv.name, 'cv.txt');
+  assert.ok(Array.isArray(result.deterministic.checks));
 });
 
 test('handleAnalyzeCv returns tailored Markdown CV when flagged', async () => {
@@ -723,4 +724,81 @@ test('handleAnalyzeCv returns error when no API key but CV exists', async () => 
   const result = await handleAnalyzeCv({ job: URL_JOB });
   assert.equal(result.ok, false);
   assert.match(result.error, /No API key configured/);
+});
+
+// ---- CV pool integration ----
+
+test('parseCvAssessmentJson preserves priority and manual suggestion when present', () => {
+  const raw = JSON.stringify({
+    needsImprovement: true,
+    summary: 'Add metrics.',
+    issues: [
+      {
+        area: 'Metrics',
+        priority: 'high',
+        detail: 'Bullets lack numbers.',
+        suggestion: 'Add p99 latency improvement percentage.',
+      },
+      {
+        area: 'Summary',
+        priority: 'invalid',
+        detail: 'Too generic.',
+      },
+    ],
+  });
+  const parsed = parseCvAssessmentJson(raw);
+  assert.deepEqual(parsed.issues, [
+    {
+      area: 'Metrics',
+      priority: 'high',
+      detail: 'Bullets lack numbers.',
+      suggestion: 'Add p99 latency improvement percentage.',
+    },
+    {
+      area: 'Summary',
+      detail: 'Too generic.',
+    },
+  ]);
+});
+
+test('handleMatchCv and handleGenerate use auto-matched CV from pool and respect manual override', async () => {
+  storedProfile = {
+    apiKey: 'test-key',
+    model: 'openrouter/free',
+    cvPool: [
+      {
+        id: 'fe',
+        label: 'Frontend',
+        tags: ['react', 'typescript'],
+        name: 'fe.pdf',
+        text: 'Frontend CV content',
+        version: 1,
+      },
+      {
+        id: 'be',
+        label: 'Java Backend',
+        tags: ['java', 'kafka'],
+        name: 'be.pdf',
+        text: 'Backend Java Kafka CV content',
+        version: 2,
+      },
+    ],
+  };
+
+  const matched = await handleMatchCv({ job: URL_JOB });
+  assert.equal(matched.ok, true);
+  assert.equal(matched.selectedCv.id, 'be');
+  assert.equal(matched.selectedCv.version, 2);
+
+  let capturedBody;
+  setFetch(async (_url, opts) => {
+    capturedBody = JSON.parse(opts.body);
+    return chatResponse('Generated letter');
+  });
+
+  await handleGenerate({ job: URL_JOB });
+  assert.match(capturedBody.messages[1].content, /Backend Java Kafka CV content/);
+
+  await handleGenerate({ job: URL_JOB, selectedCvId: 'fe' });
+  assert.match(capturedBody.messages[1].content, /Frontend CV content/);
 });

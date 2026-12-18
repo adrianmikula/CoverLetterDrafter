@@ -1,5 +1,9 @@
 const DEFAULT_MODEL = 'openrouter/free';
 
+const CvPool = typeof importScripts === 'function'
+  ? (importScripts('cv-pool.js'), globalThis.CvPool)
+  : require('./cv-pool.js');
+
 try {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 } catch (_) {}
@@ -7,6 +11,12 @@ try {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'getJobText') {
     handleGetJobText(msg.tabId).then(sendResponse).catch((err) => {
+      sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
+    });
+    return true;
+  }
+  if (msg.type === 'matchCv') {
+    handleMatchCv(msg).then(sendResponse).catch((err) => {
       sendResponse({ ok: false, error: String(err && err.message ? err.message : err) });
     });
     return true;
@@ -90,13 +100,37 @@ async function handleGetJobText(tabId) {
   return { ok: true, job: data };
 }
 
-async function handleGenerate({ job, style, feedback, currentLetter }) {
+function summarizeSelection(selection) {
+  if (!selection || !selection.cv) return null;
+  return {
+    id: selection.cv.id,
+    label: selection.cv.label,
+    name: selection.cv.name,
+    version: selection.cv.version,
+    tags: selection.cv.tags,
+    mode: selection.mode,
+    matchedTags: selection.matchedTags,
+    reason: selection.reason,
+  };
+}
+
+async function handleMatchCv({ job, selectedCvId } = {}) {
+  const { profile } = await chrome.storage.local.get('profile');
+  const selection = CvPool.selectCvForJob(profile || {}, job || {}, selectedCvId);
+  return {
+    ok: true,
+    selectedCv: summarizeSelection(selection),
+    candidates: selection.candidates,
+  };
+}
+
+async function handleGenerate({ job, style, feedback, currentLetter, selectedCvId }) {
   const { profile } = await chrome.storage.local.get('profile');
   if (!profile || !profile.apiKey) {
     return { ok: false, error: 'No API key configured. Click the gear icon to set up your profile.' };
   }
 
-  const messages = buildMessages(profile, job, style, feedback, currentLetter);
+  const messages = buildMessages(profile, job, style, feedback, currentLetter, selectedCvId);
   const result = await openRouterChat(profile, messages, 0.7);
   if (!result.ok) return result;
 
@@ -182,16 +216,14 @@ function extractMessageText(message) {
 }
 
 // Second LLM pass: find job requirements the candidate can't evidence well.
-async function handleAnalyzeGaps({ job, letter }) {
+async function handleAnalyzeGaps({ job, letter, selectedCvId }) {
   const { profile } = await chrome.storage.local.get('profile');
   if (!profile || !profile.apiKey) {
     return { ok: false, error: 'No API key configured.' };
   }
 
-  const ctx = buildContextSections(profile);
-  const jobSection = job.source === 'pasted'
-    ? `## Job description (pasted by user)\nTitle: ${job.title}\n\n${job.text}`
-    : `## Job posting (from ${job.url})\nTitle: ${job.title}\n\n${job.text}`;
+  const ctx = buildContextSections(profile, job, selectedCvId);
+  const jobSection = jobSectionFor(job);
 
   const messages = [
     {
@@ -226,20 +258,26 @@ async function handleAnalyzeGaps({ job, letter }) {
   return { ok: true, gaps: parsed };
 }
 
-// Second LLM pass (x2): assess whether the uploaded CV is focused enough on
-// the job, and if not, rewrite it as a tailored Markdown CV.
-async function handleAnalyzeCv({ job }) {
+// Second LLM pass (x2): select the best CV variant (or manual override), run
+// deterministic 2026 IT best-practice checks, assess fit + manual edit
+// recommendations, and generate a tailored Markdown CV when needed.
+async function handleAnalyzeCv({ job, selectedCvId }) {
   const { profile } = await chrome.storage.local.get('profile');
-  if (!profile || !profile.cv || !profile.cv.text) {
+  const selection = CvPool.selectCvForJob(profile || {}, job, selectedCvId);
+  const cv = selection.cv;
+  if (!cv || !cv.text) {
     return { ok: true, skipped: true };
   }
-  if (!profile.apiKey) {
+  if (!profile || !profile.apiKey) {
     return { ok: false, error: 'No API key configured.' };
   }
 
+  const deterministic = CvPool.analyzeCvDeterministic(cv.text, job);
+  const selectedCv = summarizeSelection(selection);
+
   const assessmentResult = await openRouterChat(
     profile,
-    buildCvAssessmentMessages(profile, job),
+    buildCvAssessmentMessages(profile, job, cv, deterministic),
     0.2
   );
   if (!assessmentResult.ok) return assessmentResult;
@@ -254,12 +292,14 @@ async function handleAnalyzeCv({ job }) {
       needsImprovement: false,
       summary: assessment.summary,
       issues: assessment.issues,
+      deterministic,
+      selectedCv,
     };
   }
 
   const rewriteResult = await openRouterChat(
     profile,
-    buildCvRewriteMessages(profile, job, assessment),
+    buildCvRewriteMessages(profile, job, assessment, cv),
     0.3
   );
   if (!rewriteResult.ok) {
@@ -269,6 +309,8 @@ async function handleAnalyzeCv({ job }) {
       needsImprovement: true,
       summary: assessment.summary,
       issues: assessment.issues,
+      deterministic,
+      selectedCv,
       markdown: null,
       rewriteError: rewriteResult.error,
     };
@@ -283,6 +325,8 @@ async function handleAnalyzeCv({ job }) {
     needsImprovement: true,
     summary: assessment.summary,
     issues: assessment.issues,
+    deterministic,
+    selectedCv,
     markdown: markdown || null,
   };
 }
@@ -293,34 +337,53 @@ function jobSectionFor(job) {
     : `## Job posting (from ${job.url})\nTitle: ${job.title}\n\n${job.text}`;
 }
 
-function buildCvAssessmentMessages(profile, job) {
-  const cv = profile.cv;
+function formatDeterministicSummary(report) {
+  if (!report || !Array.isArray(report.checks) || !report.checks.length) return '';
+  return report.checks
+    .map((c) => `- [${c.status.toUpperCase()}] ${c.label}: ${c.detail}`)
+    .join('\n');
+}
+
+function buildCvAssessmentMessages(profile, job, cvEntry, deterministicReport) {
+  const cv = cvEntry || CvPool.selectCvForJob(profile, job).cv || profile.cv;
+  const detReport = deterministicReport || CvPool.analyzeCvDeterministic(cv.text, job);
+  const detSummary = formatDeterministicSummary(detReport);
+  const fileName = cv.name || 'uploaded file';
+  const cvHeading = cv.label && cv.label !== CvPool.defaultLabelFromName(fileName)
+    ? `## CV / Resume (${fileName}) — ${cv.label}`
+    : `## CV / Resume (${fileName})`;
+
   return [
     {
       role: 'system',
-      content: 'You are a blunt but constructive career coach and CV editor. You audit CVs against job descriptions and judge whether they are focused enough on the role. You output ONLY valid JSON.',
+      content: 'You are a blunt but constructive IT career coach and CV editor. You audit CVs against job descriptions using 2026 IT hiring best practices and give concrete manual edit recommendations. You output ONLY valid JSON.',
     },
     {
       role: 'user',
       content: [
-        `Assess whether this CV is well-tailored to the job description.`,
-        `Judge two things: (1) does the CV foreground the job's key requirements — relevant experience, skills, and keywords prominent and easy to find — and (2) does it contain irrelevant noise: unfocused content, outdated or unrelated roles, filler, or excessive detail that buries the relevant parts?`,
-        `needsImprovement should be true when the CV would benefit from reordering, trimming, or re-emphasising existing content for this specific job. It should be false when the CV is already focused and relevant.`,
+        `Assess whether this CV is well-tailored to the job description and meets 2026 IT resume best practices.`,
+        `Evaluate against these criteria:`,
+        `1. Role relevance & foregrounding: key requirements, skills, and domain keywords are prominent rather than buried under unrelated noise.`,
+        `2. Evidence over keywords: achievement bullets follow action + scope + measurable outcome (metrics/scale/latency/reliability) and demonstrate production ownership that AI cannot fake.`,
+        `3. Specific 3-4 line summary: opens with concrete capabilities for this specialisation, avoiding generic fluff ("results-driven", "team player").`,
+        `4. ATS & length discipline: standard headings ("Summary", "Experience", "Skills", "Education"), single-column structure, 1 page (<10 yrs) or max 2 pages (senior).`,
+        `needsImprovement should be true when the user should manually edit/reorder/trim/strengthen their CV PDF for this role or specialisation.`,
         `Return ONLY a JSON object, no markdown fences, no commentary:`,
-        `{"needsImprovement":bool,"summary":"one or two sentence verdict","issues":[{"area":"short label, e.g. 'Buried Kubernetes experience'","detail":"one sentence"}]}`,
-        `Max 6 issues, most important first. If needsImprovement is false, issues may be empty.`,
-        `## CV / Resume (${cv.name || 'uploaded file'})\n${cv.text}`,
+        `{"needsImprovement":bool,"summary":"one or two sentence verdict","issues":[{"area":"short label","priority":"high"|"medium"|"low","detail":"what is wrong","suggestion":"concrete manual edit to make in the CV PDF"}]}`,
+        `Max 6 issues, highest impact first. Never invent facts — if metrics are missing, tell the user what real number/outcome to add.`,
+        detSummary ? `## Automated 2026 pre-checks\n${detSummary}` : null,
+        `${cvHeading}\n${cv.text}`,
         jobSectionFor(job),
-      ].join('\n\n'),
+      ].filter(Boolean).join('\n\n'),
     },
   ];
 }
 
-function buildCvRewriteMessages(profile, job, assessment) {
-  const cv = profile.cv;
+function buildCvRewriteMessages(profile, job, assessment, cvEntry) {
+  const cv = cvEntry || CvPool.selectCvForJob(profile, job).cv || profile.cv;
   const notes = [
     assessment.summary ? `Verdict: ${assessment.summary}` : null,
-    ...(assessment.issues || []).map((i) => `- ${i.area}: ${i.detail}`),
+    ...(assessment.issues || []).map((i) => `- ${i.area}: ${i.detail}${i.suggestion ? ` (Fix: ${i.suggestion})` : ''}`),
   ].filter(Boolean).join('\n');
 
   return [
@@ -337,7 +400,7 @@ function buildCvRewriteMessages(profile, job, assessment) {
         `- Mirror the job's keywords and phrasing ONLY where the CV already supports them truthfully.`,
         `- Preserve the candidate's name, contact details, and education basics exactly.`,
         `- If a job requirement is not supported by the CV, leave it out — do not fabricate to cover it.`,
-        `- Target roughly one page: most relevant experience first, concise bullet points with strong action verbs, no filler.`,
+        `- Use standard ATS headings (Summary, Experience, Skills, Education) and target 1–2 pages with strong action-oriented bullets.`,
         `Output ONLY the Markdown CV — no preamble, no commentary, no code fences.`,
         jobSectionFor(job),
         `## Assessment notes (what to fix)\n${notes || '(none)'}`,
@@ -362,10 +425,19 @@ function parseCvAssessmentJson(content) {
       issues: issues
         .filter((i) => i && typeof i.area === 'string')
         .slice(0, 6)
-        .map((i) => ({
-          area: i.area,
-          detail: typeof i.detail === 'string' ? i.detail : '',
-        })),
+        .map((i) => {
+          const out = {
+            area: i.area,
+            detail: typeof i.detail === 'string' ? i.detail : '',
+          };
+          if (i.priority === 'high' || i.priority === 'medium' || i.priority === 'low') {
+            out.priority = i.priority;
+          }
+          if (typeof i.suggestion === 'string' && i.suggestion.trim()) {
+            out.suggestion = i.suggestion.trim();
+          }
+          return out;
+        }),
     };
   } catch (_) {
     return null;
@@ -454,10 +526,13 @@ async function handleGetQuota() {
   return { ok: true, quota };
 }
 
-function buildContextSections(profile) {
+function buildContextSections(profile, job, selectedCvId) {
   const ctx = [];
-  if (profile.cv && profile.cv.text) {
-    ctx.push(`## CV / Resume (${profile.cv.name || 'uploaded file'})\n${profile.cv.text}`);
+  const selection = CvPool.selectCvForJob(profile, job, selectedCvId);
+  const cv = selection.cv;
+  if (cv && cv.text) {
+    const tagInfo = cv.tags && cv.tags.length ? ` [${cv.tags.join(', ')}]` : '';
+    ctx.push(`## CV / Resume (${cv.name || 'uploaded file'}${tagInfo})\n${cv.text}`);
   }
   if (Array.isArray(profile.docs) && profile.docs.length) {
     const docs = profile.docs
@@ -477,8 +552,8 @@ function buildContextSections(profile) {
   return ctx;
 }
 
-function buildMessages(profile, job, style, feedback, currentLetter) {
-  const ctx = buildContextSections(profile);
+function buildMessages(profile, job, style, feedback, currentLetter, selectedCvId) {
+  const ctx = buildContextSections(profile, job, selectedCvId);
 
   const userContent = [
     `Write a cover letter for the following job posting. ` +
@@ -524,6 +599,7 @@ if (typeof module !== 'undefined' && module.exports) {
     openRouterError,
     extractMessageText,
     openRouterChat,
+    handleMatchCv,
     handleGenerate,
     handleAnalyzeGaps,
     handleAnalyzeCv,
