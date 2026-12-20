@@ -45,7 +45,8 @@ Alternates:
 ```
 Cover Letter Drafter turns the job posting you're already looking at into a
 tailored first-draft cover letter — in one click, in a side panel, without
-leaving the page.
+leaving the page. And it doesn't stop at the letter: it analyses both your
+draft and your CV against the role, then helps you improve them.
 
 HOW IT WORKS
 1. Set up once: paste a free OpenRouter API key, pick a model (openrouter/free
@@ -53,15 +54,23 @@ HOW IT WORKS
 2. On any job posting — LinkedIn, Indeed, SEEK, company career pages — click
    the extension icon. The side panel extracts the job text and drafts a
    letter written around the actual requirements, not just the job title.
-3. Review the draft alongside a "potential gaps" analysis and an optional
-   CV-fit check with a tailored Markdown CV rewrite. Refine with feedback
-   ("shorter", "more emphasis on leadership") and regenerate.
-4. Copy or download the letter as .txt.
+3. Review the draft alongside a gap analysis showing where your letter and CV
+   fall short of the job's requirements — with concrete recommendations for
+   both.
+4. Type feedback to refine the wording ("shorter", "more emphasis on
+   leadership", "mention my Kubernetes migration") and regenerate as many
+   times as you like.
+5. Copy or download the letter as .txt.
 
 BUILT FOR REAL TAILORING
-• Upload multiple CVs tagged by specialisation (e.g. "Java Backend",
-  "Tech Lead") — the extension auto-matches the best variant to each job and
-  lets you override the choice.
+• Multiple CV/resume variants: upload several CVs tagged by specialisation
+  (e.g. "Java Backend", "Tech Lead", "Solutions Architect") — the extension
+  auto-matches the best variant to each job and lets you override the
+  choice, so every letter is grounded in the right version of your
+  experience.
+• Gap & weakness analysis for both letter and CV: a dedicated CV-fit check
+  audits your resume against the posting and produces a tailored Markdown CV
+  rewrite you can adapt — plus specific suggestions for fixing the draft.
 • Upload past cover letters and the drafter learns your voice and structure.
 • Add experience write-ups, project notes, and personalisation details so the
   letter reflects your actual background.
