@@ -7,8 +7,10 @@ cover letters from the job posting on the current page.
 
 1. **Setup (first run):** enter an OpenRouter API key, pick a (free) model,
    upload your CV (PDF/TXT/MD), add experience/project documents and past
-   cover letters (PDF/TXT/MD, multiple files — cover letters are used as
-   writing-style examples), and optionally add personalisation notes.
+   cover letters you actually wrote (PDF/TXT/MD, multiple files — the
+   drafter learns your phrasing, structure, and tone from them, so each
+   draft sounds like you wrote it), and optionally add personalisation
+   notes.
    Everything is parsed locally and stored in `chrome.storage.local` —
    never leaves your browser except to OpenRouter.
 2. **Draft:** on any job posting page, click the extension icon (opens the
