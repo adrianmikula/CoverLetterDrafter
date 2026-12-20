@@ -26,6 +26,20 @@ cover letters from the job posting on the current page.
 2. **Load unpacked** → select this folder
 3. Click the extension icon, fill in the setup form
 
+## Plans & usage
+
+- **Currently free and unlimited** for everyone while the extension finds
+  users. Generations are still counted in `chrome.storage.local` under the
+  `usage` key (resets monthly) — that data informs the freemium decision.
+- **Freemium later**: set `FREE_MONTHLY_GENERATIONS` in `entitlement.js` to a
+  number to cap free-tier generations per calendar month; `profile.plan =
+  'pro'` unlocks unlimited. The upgrade button points at
+  `Entitlement.PRO_UPGRADE_URL` — swap that constant for the SaaS URL when
+  it exists.
+- Enforcement is client-side and therefore soft (a determined user can edit
+  extension storage). That's intentional for now: the authoritative check
+  will live on the SaaS backend described in issue #12.
+
 ## Notes
 
 - **CV parsing is local**: `pdfjs-dist` (legacy ESM build) is bundled in
