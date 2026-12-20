@@ -4,6 +4,10 @@ const CvPool = typeof importScripts === 'function'
   ? (importScripts('cv-pool.js'), globalThis.CvPool)
   : require('./cv-pool.js');
 
+const Entitlement = typeof importScripts === 'function'
+  ? (importScripts('entitlement.js'), globalThis.Entitlement)
+  : require('./entitlement.js');
+
 try {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 } catch (_) {}
@@ -125,9 +129,20 @@ async function handleMatchCv({ job, selectedCvId } = {}) {
 }
 
 async function handleGenerate({ job, style, feedback, currentLetter, selectedCvId }) {
-  const { profile } = await chrome.storage.local.get('profile');
+  const { profile, usage } = await chrome.storage.local.get(['profile', 'usage']);
   if (!profile || !profile.apiKey) {
     return { ok: false, error: 'No API key configured. Click the gear icon to set up your profile.' };
+  }
+
+  // Soft client-side quota — real enforcement arrives with the SaaS backend.
+  const planStatus = Entitlement.usageStatus(profile, usage);
+  if (!planStatus.allowed) {
+    return {
+      ok: false,
+      code: 'plan_limit',
+      error: `Free plan limit reached (${planStatus.limit} generations/month). Upgrade to Pro for unlimited drafts.`,
+      plan: planStatus,
+    };
   }
 
   const messages = buildMessages(profile, job, style, feedback, currentLetter, selectedCvId);
@@ -143,7 +158,9 @@ async function handleGenerate({ job, style, feedback, currentLetter, selectedCvI
     };
   }
 
-  return { ok: true, letter };
+  const nextUsage = Entitlement.recordGeneration(usage);
+  await chrome.storage.local.set({ usage: nextUsage });
+  return { ok: true, letter, plan: Entitlement.usageStatus(profile, nextUsage) };
 }
 
 // Shared OpenRouter chat call: fetch + timeout + error normalization.

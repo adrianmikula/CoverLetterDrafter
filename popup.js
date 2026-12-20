@@ -21,6 +21,10 @@ const els = {
   editProfile: $('edit-profile'),
   pageInfo: $('page-info'),
   quotaInfo: $('quota-info'),
+  planInfo: $('plan-info'),
+  planUpgrade: $('plan-upgrade'),
+  upgradeCard: $('upgrade-card'),
+  upgradeBtn: $('upgrade-btn'),
   cvSelectWrap: $('cv-select-wrap'),
   cvSelect: $('cv-select'),
   cvRecheckBtn: $('cv-recheck-btn'),
@@ -160,6 +164,33 @@ function showDraft(profile) {
   currentStyle = profile.style || '';
   resetDraftState();
   refreshQuota();
+  refreshPlanInfo();
+}
+
+async function refreshPlanInfo() {
+  try {
+    const { profile, usage } = await chrome.storage.local.get(['profile', 'usage']);
+    const status = Entitlement.usageStatus(profile || {}, usage);
+    if (status.plan === Entitlement.PLAN_PRO) {
+      els.planInfo.textContent = 'Pro plan — unlimited drafts';
+      els.planUpgrade.classList.add('hidden');
+      els.upgradeCard.classList.add('hidden');
+      return;
+    }
+    if (status.limit === null) {
+      els.planInfo.textContent = 'Free plan — unlimited drafts';
+      els.planUpgrade.classList.add('hidden');
+      els.upgradeCard.classList.add('hidden');
+      return;
+    }
+    els.planInfo.textContent = status.remaining > 0
+      ? `Free plan — ${status.remaining} of ${status.limit} drafts left this month`
+      : `Free plan — all ${status.limit} drafts used this month`;
+    els.planUpgrade.classList.remove('hidden');
+    els.upgradeCard.classList.toggle('hidden', status.remaining > 0);
+  } catch (_) {
+    // Plan display is best-effort — stay silent on failure.
+  }
 }
 
 function resetDraftState() {
@@ -442,6 +473,8 @@ els.saveBtn.addEventListener('click', async () => {
     return;
   }
 
+  const { profile: existingProfile } = await chrome.storage.local.get('profile');
+
   // Commit any staged CV file automatically if user skipped clicking "Add CV to pool".
   commitStagedCv();
 
@@ -459,6 +492,7 @@ els.saveBtn.addEventListener('click', async () => {
     letters: lettersList,
     personalization: els.personalization.value.trim(),
     style: els.style.value.trim(),
+    plan: (existingProfile && existingProfile.plan) || 'free',
   };
 
   await chrome.storage.local.set({ profile });
@@ -470,6 +504,15 @@ els.saveBtn.addEventListener('click', async () => {
 els.editProfile.addEventListener('click', async () => {
   const { profile } = await chrome.storage.local.get('profile');
   showSetup(profile || {});
+});
+
+function openUpgradePage() {
+  chrome.tabs.create({ url: Entitlement.PRO_UPGRADE_URL });
+}
+els.upgradeBtn.addEventListener('click', openUpgradePage);
+els.planUpgrade.addEventListener('click', (e) => {
+  e.preventDefault();
+  openUpgradePage();
 });
 
 // ---------- Draft: CV Variant Selection ----------
@@ -774,6 +817,8 @@ async function generate() {
     if (!genResp || !genResp.ok) {
       const err = new Error((genResp && genResp.error) || 'Unknown error — no response from the service worker.');
       err.retryAfter = genResp && genResp.retryAfter;
+      err.code = genResp && genResp.code;
+      err.plan = genResp && genResp.plan;
       throw err;
     }
 
@@ -790,6 +835,7 @@ async function generate() {
 
     // Persist the generation to history (one entry per job).
     saveHistoryEntry({ letter: currentLetter, cvId: selectedCvId }).catch(() => {});
+    refreshPlanInfo();
 
     // 3. Second LLM passes — gap analysis + CV fit (non-blocking for the letter itself).
     runGapAnalysis();
@@ -797,6 +843,9 @@ async function generate() {
   } catch (err) {
     const retry = err.retryAfter ? ` (retry in ~${err.retryAfter}s)` : '';
     showError((err.message || String(err)) + retry);
+    if (err.code === 'plan_limit') {
+      refreshPlanInfo();
+    }
     els.pageInfo.textContent = 'Ready.';
     els.generateBtn.textContent = currentLetter ? 'Regenerate' : 'Draft cover letter';
   } finally {

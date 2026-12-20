@@ -408,6 +408,19 @@ button.primary:hover { background: #1d4ed8; }
 }
 .cv-fit-actions button { flex: 1; }
 
+.plan-row { margin: 2px 0 6px; }
+.plan-row a { font-weight: 600; }
+
+.upgrade-card {
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+}
+.upgrade-card .hint { margin: 4px 0 8px; }
+.upgrade-card button.primary { margin-top: 0; }
+
 .paste-job { margin-top: 8px; font-size: 11px; }
 .paste-job summary {
   cursor: pointer;

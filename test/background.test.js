@@ -16,6 +16,7 @@ const TEST_PROFILE = {
 };
 
 let storedProfile = TEST_PROFILE;
+let storedUsage = null;
 
 globalThis.chrome = {
   runtime: {
@@ -30,7 +31,10 @@ globalThis.chrome = {
   },
   storage: {
     local: {
-      get: async () => ({ profile: storedProfile }),
+      get: async () => ({ profile: storedProfile, usage: storedUsage }),
+      set: async (obj) => {
+        if (obj && obj.usage !== undefined) storedUsage = obj.usage;
+      },
     },
   },
   scripting: {
@@ -70,6 +74,7 @@ function setFetch(impl) {
 test.afterEach(() => {
   globalThis.fetch = REAL_FETCH;
   storedProfile = TEST_PROFILE;
+  storedUsage = null;
 });
 
 function jsonResponse(status, body, headers = {}) {
@@ -453,7 +458,12 @@ test('handleGenerate returns error when no API key configured (no fetch call)', 
 test('handleGenerate returns letter on success', async () => {
   setFetch(async () => chatResponse('  Dear team, here is my letter.  '));
   const result = await handleGenerate({ job: URL_JOB });
-  assert.deepEqual(result, { ok: true, letter: 'Dear team, here is my letter.' });
+  assert.equal(result.ok, true);
+  assert.equal(result.letter, 'Dear team, here is my letter.');
+  assert.equal(result.plan.plan, 'free');
+  assert.equal(result.plan.used, 1);
+  assert.equal(result.plan.limit, null);
+  assert.equal(result.plan.remaining, null);
 });
 
 test('handleGenerate propagates API error contract', async () => {
@@ -486,6 +496,36 @@ test('handleGenerate empty-content error falls back to profile model', async () 
   const result = await handleGenerate({ job: URL_JOB });
   assert.equal(result.ok, false);
   assert.match(result.error, /"openrouter\/free" returned an empty response/);
+});
+
+// ---- handleGenerate plan quota ----
+
+test('handleGenerate records usage on success', async () => {
+  setFetch(async () => chatResponse('letter'));
+  await handleGenerate({ job: URL_JOB });
+  assert.equal(storedUsage.generations, 1);
+  assert.ok(storedUsage.month);
+});
+
+test('handleGenerate is unlimited on the free plan pre-monetization', async () => {
+  const Entitlement = require('../entitlement.js');
+  storedUsage = { month: Entitlement.monthKey(), generations: 9999 };
+  setFetch(async () => chatResponse('letter'));
+  const result = await handleGenerate({ job: URL_JOB });
+  assert.equal(result.ok, true);
+  assert.equal(result.letter, 'letter');
+});
+
+test('handleGenerate allows Pro plan past the free limit', async () => {
+  const Entitlement = require('../entitlement.js');
+  storedProfile = { ...TEST_PROFILE, plan: 'pro' };
+  storedUsage = { month: Entitlement.monthKey(), generations: 999 };
+  setFetch(async () => chatResponse('pro letter'));
+  const result = await handleGenerate({ job: URL_JOB });
+  assert.equal(result.ok, true);
+  assert.equal(result.letter, 'pro letter');
+  assert.equal(result.plan.plan, 'pro');
+  assert.equal(result.plan.limit, null);
 });
 
 // ---- handleAnalyzeGaps ----
