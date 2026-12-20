@@ -71,7 +71,9 @@ BUILT FOR REAL TAILORING
 • Gap & weakness analysis for both letter and CV: a dedicated CV-fit check
   audits your resume against the posting and produces a tailored Markdown CV
   rewrite you can adapt — plus specific suggestions for fixing the draft.
-• Upload past cover letters and the drafter learns your voice and structure.
+• Learns YOUR voice: upload past cover letters you actually wrote and the
+  drafter studies your phrasing, structure, and tone — so each draft sounds
+  like you wrote it, not like AI wrote it about you.
 • Add experience write-ups, project notes, and personalisation details so the
   letter reflects your actual background.
 • Every generation is saved to a local history — reload any past draft with
