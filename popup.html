@@ -77,6 +77,13 @@
 
       <p class="hint" id="page-info">Reading page…</p>
       <p class="hint" id="quota-info"></p>
+      <p class="hint plan-row"><span id="plan-info"></span> <a id="plan-upgrade" href="#" class="hidden">Upgrade to Pro</a></p>
+
+      <div id="upgrade-card" class="upgrade-card hidden">
+        <div class="gap-title">Free plan limit reached</div>
+        <p class="hint">You've used all your drafts this month. Pro unlocks unlimited generations — and the always-on job-search assistant is coming soon.</p>
+        <button id="upgrade-btn" class="primary">Learn about Pro</button>
+      </div>
 
       <div id="cv-select-wrap" class="cv-select-wrap hidden">
         <div class="cv-select-row">
@@ -132,6 +139,7 @@
 
   </div>
   <script src="cv-pool.js"></script>
+  <script src="entitlement.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
