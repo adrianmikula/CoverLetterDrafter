@@ -27,9 +27,15 @@
       </datalist>
       <p class="hint"><code>openrouter/free</code> auto-selects a live free model. Check <a href="https://openrouter.ai/models?q=free" target="_blank">openrouter.ai/models</a> for current options.</p>
 
-      <label for="cv-file">CV / resume (PDF, TXT or MD)</label>
-      <input type="file" id="cv-file" accept=".pdf,.txt,.md,.markdown">
-      <p class="hint" id="cv-status">No file selected.</p>
+      <label>CV / resume pool (PDF, TXT or MD)</label>
+      <div id="cv-pool-list" class="cv-pool-list"></div>
+      <div class="cv-add-box">
+        <input type="text" id="cv-label" placeholder="Specialisation label (e.g. Java Backend, Tech Lead)">
+        <input type="text" id="cv-tags" placeholder="Tags, comma-separated (e.g. java, spring, kafka)">
+        <input type="file" id="cv-file" accept=".pdf,.txt,.md,.markdown">
+        <p class="hint" id="cv-status">Upload CVs by specialisation. You can replace older versions anytime.</p>
+        <button type="button" id="add-cv-btn" class="hidden">Add CV to pool</button>
+      </div>
 
       <label for="docs-file">Experience, projects &amp; work examples (PDF, TXT or MD — multiple allowed)</label>
       <input type="file" id="docs-file" accept=".pdf,.txt,.md,.markdown" multiple>
@@ -72,6 +78,15 @@
       <p class="hint" id="page-info">Reading page…</p>
       <p class="hint" id="quota-info"></p>
 
+      <div id="cv-select-wrap" class="cv-select-wrap hidden">
+        <div class="cv-select-row">
+          <label for="cv-select">CV variant</label>
+          <button type="button" id="cv-recheck-btn" class="link-btn hidden" title="Re-run CV fit recommendations for selected CV">Re-check CV</button>
+        </div>
+        <select id="cv-select"></select>
+        <p class="hint" id="cv-match-info"></p>
+      </div>
+
       <details class="paste-job">
         <summary>Paste job description instead (fallback if page extraction fails)</summary>
         <textarea id="paste-job" rows="8" placeholder="Paste the job posting text here…"></textarea>
@@ -87,11 +102,13 @@
       </div>
 
       <div id="cv-fit" class="cv-fit hidden">
-        <div class="gap-title">CV fit</div>
+        <div class="gap-title">CV optimisation &amp; fit</div>
+        <div id="cv-fit-selected" class="cv-fit-selected"></div>
         <div id="cv-fit-verdict" class="cv-fit-verdict"></div>
+        <ul id="cv-fit-checks" class="cv-fit-checks"></ul>
         <ul id="cv-fit-issues"></ul>
         <div id="cv-fit-result" class="hidden">
-          <p class="hint">Recommended tailored CV (Markdown — paste into Word to make a PDF):</p>
+          <p class="hint">Recommended tailored CV (Markdown — paste into Word/editor to update your PDF):</p>
           <textarea id="cv-fit-markdown" class="cv-fit-markdown" readonly rows="12"></textarea>
           <div class="cv-fit-actions">
             <button id="cv-fit-copy">Copy</button>
@@ -114,6 +131,7 @@
     </section>
 
   </div>
+  <script src="cv-pool.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

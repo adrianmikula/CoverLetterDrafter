@@ -1,1 +1,7 @@
 node_modules/
+.issue-snapshot.json
+.orchestrator-events.log
+.orchestrator-poll.log
+.orchestrator-state.json
+.pr-health.json
+.processed-issues.txt
